@@ -1,0 +1,80 @@
+# SoftBody
+
+Jiggle / soft-body physics for the WoW 1.12.1 (build 5875) client as used by Turtle WoW 1.18.1. It's a DLL
+loaded through the VanillaFixes `dlls.txt`.
+
+- **Character bones**: picked bones of character and creature models get a damped spring. *Spring* bones
+  (chests) lag and bounce when the body accelerates, turns, lands or is hit; *chain* bones (hair, ears,
+  tails, skirt flaps) swing behind their parent. Vertices weighted to a bone follow it, so the mesh deforms
+  softly.
+- **Bushes and plants** (M2 doodads whose path contains a word like `bush`, `fern`, `flower`, `reed`...)
+  lean away from nearby characters and spring back, with optional wind sway.
+- **Ground clutter** (grass and small flowers drawn by the terrain's detail-doodad system) parts around
+  characters walking through it and wobbles back.
+
+Settings live in `SoftBody.ini` next to WoW.exe (written with defaults on first start); the log is
+`SoftBody.log`.
+
+## Built-in rules
+
+Female models (bone numbers checked against the skin weights `SoftBody.Dump` reports):
+
+| Model | Chest (spring) | Chains |
+|---|---|---|
+| Human | 9, 10 | ponytail 31-37-42-47; flaps 7-14, 8-15 |
+| Dwarf | 9 (one bone for the whole bust) | braids 29-38-45-58, 39-46-59, 30-40-47-60; flaps 8-14-24, 7-13 |
+| Night elf | 9, 10 | back-of-head tuft 35-43-48; flaps 5-14, 6-15-22 |
+| Gnome | none (its chest bones carry no vertices) | flaps 7-14, 8-15 |
+| High elf (`bloodelf`) | 20, 21 | ponytail 38-50-65; ears 39-51, 44-57; flaps 8-16-25, 7-15, 9-17-26 |
+| Orc | 9, 10 | ponytail 32-39-45-51, top 34-40-46-52; flaps 8-17-27, 7-16 |
+| Undead (`scourge`) | 9, 10 | flaps 7-18-25, 8-19-26 |
+| Tauren | 11, 12 | tail 9-18-30-46; braids 22-40-47-54, 23-41-48-55; ears 35, 36; flaps 7-16-28, 8-17-29 |
+| Troll | 12, 13 | flaps 5-14-21, 6-15-22 |
+| Goblin (Turtle HD) | 13, 15 | hair 37-53-66-79; ears 38-54, 39-55-68, 43-56, 44-57-70 |
+
+Hair only moves for hairstyles whose mesh is weighted to those bones (long ponytails and braids); short styles
+are rigid on the head bone.
+
+The ini's `[jiggle:Name]` sections replace the built-in list once any exist. Other races need their own
+rules: `/run SoftBody.Dump("character\\orc\\female")` writes every bone (parent, key bone id, pivot; x is
+forward, y left, z up) and, per bone, how many vertices it moves and where (`skin` lines) to `SoftBody.log`, and `SoftBody.Poke(model, bone, x, y, z)` kicks a bone so you
+can see which one it is.
+
+```ini
+[jiggle:OrcFemaleChest]
+model=character\orc\female\
+bones=12,13          ; bone numbers, and/or keyN for key bone ids
+mode=spring          ; spring | chain
+stiffness=4.5        ; Hz
+damping=0.22         ; 0..1, lower = bouncier
+strength=1
+maxOffset=0.05       ; yards (chain: radians)
+gravity=0            ; sag
+children=1           ; move the bone's children along
+enabled=1
+```
+
+## Lua API
+
+| Function | |
+|---|---|
+| `SoftBody.Get(key)` / `Set(key, value)` / `Save()` / `Reload()` / `Defaults()` / `Keys()` | numeric settings (`general.*`, `foliage.*`, `grass.*`, `debug.*`) |
+| `SoftBody.Status()` | enabled, modelTypes, instances, jiggleModels, jiggleBones, plantsBent, pushers, simUsPerSecond, pathOffset, grassRefillsPerSec, grassTuftUpdatesPerSec, grassChunks, grassTuftsMoving |
+| `SoftBody.Dump(filter)` / `Models(filter)` | bones / model paths to the log |
+| `SoftBody.Poke(filter, bone, x, y, z)` | kick a bone (world yards/s) |
+| `SoftBody.FakePush(x, y, z [, seconds [, radius]])` | a virtual character that pushes plants and grass |
+| `SoftBody.GrassChunks([x, y, z])` | chunk count and the nearest grass chunk |
+
+## How it works
+
+| What | Where |
+|---|---|
+| Bones | Hook after `CM2Model::Animate` 0x714260. Bone matrices (bone-local to view space) are at model+0x94; the spring runs in world space (scene +0x9C view, +0xDC inverse view) and the offset is post-multiplied onto the bone and its descendants. Model path: CM2Shared+0x20; M2 header: CM2Shared+0x130 (v256 layout). |
+| Plants | Same hook: a world-space shear (lean grows with height above the model's base) on every bone of the doodad. Pushers are the character/creature models of the world scene from the previous frame. |
+| Grass | `CDetailDoodadGeom::Fill` 0x6B2600 is replaced by the same code plus a per-tuft bend; `Render` 0x6B2D60 marks the vertex buffer invalid (CGxBuf+0x1C) for chunks near a character, so they refill every frame while something moves. Grass is chunk-local: the chunk origin is Gx transform 8 (camera-relative) plus the camera at 0xC7CF20. |
+| Threads | `M2UseThreads` defaults to 1, so the simulation is guarded by one lock. |
+
+## Build
+
+`build.cmd` (VS 2022 x86 on D:) builds `build\SoftBody.dll`; `deploy.cmd` copies it next to WoW.exe and adds
+it to `dlls.txt` (WoW must be closed).

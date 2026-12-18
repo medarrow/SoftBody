@@ -42,6 +42,7 @@ struct Rule {
   float maxOffset = 0.12f;          // yards (times the model's scale); chain: max angle in radians
   float gravity = 0.0f;             // yards/s^2 extra sag pulling down while moving
   bool children = true;             // move the bone's descendants with it
+  int root = -1;                    // chain: swing about this bone's pivot (for tails made of sibling bones)
   bool enabled = true;
   // after the category multipliers and the bounce slider (refreshed by every change)
   bool effOn = true;

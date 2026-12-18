@@ -84,6 +84,7 @@ bool worldView(M44& out);                      // under lock()
 bool worldNearest(V3& out);                    // the character nearest the camera; under lock()
 
 // A virtual character at a world position for `seconds` (testing, or addons that want to stir plants).
+std::string nearestPath();  // model path of the character nearest the camera (usually the player)
 void fakePush(V3 pos, float radius, float seconds);
 const std::vector<Pusher>& fakes();            // live fake pushers; under lock()
 

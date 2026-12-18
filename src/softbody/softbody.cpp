@@ -243,6 +243,11 @@ void run(Ctx& c) {
         tipLocal = t.pivot[en.bone] + dir;
       }
       V3 T = xformP(xformP(tipLocal, M), c.invView);
+      // root=<bone>: swing about that bone's pivot instead (tails whose segments are siblings, e.g. the wolf's)
+      if (r && r->root >= 0 && r->root < t.boneCount && r->root != en.bone) {
+        P = xformP(xformP(t.pivot[r->root], models::boneMat(c.model, r->root)), c.invView);
+        T = xformP(xformP(t.pivot[en.bone], M), c.invView);
+      }
       float L = len(T - P);
       if (L < 1e-4f) continue;
       if (!p.init) p.x = T, p.v = {0, 0, 0}, p.prevT = T, p.init = true;

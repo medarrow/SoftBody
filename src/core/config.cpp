@@ -98,8 +98,8 @@ const char* kDefaultExclude = "tree,rock,boulder,stump,log,fence,building,wall,h
 std::string g_ini;
 
 // Bumped when built-in rules are added; an ini with an older rulesVersion gets the missing ones appended once.
-//   1 = SoftBody v0 (female rules), 2 = male rules
-constexpr int kRulesVersion = 2;
+//   1 = SoftBody v0 (female rules), 2 = male rules, 3 = creatures
+constexpr int kRulesVersion = 3;
 int g_iniRulesVersion = 0;
 
 Key* find(const char* name) {
@@ -285,6 +285,60 @@ std::vector<Rule> defaultRules() {
   r.push_back(makeRule("GoblinMaleHair", "character\\goblin\\male\\", {34, 47, 52, 63, 72}, Mode::Chain, 2.2f, 0.3f, 0.7f));
   r.push_back(makeRule("GoblinMaleEars", "character\\goblin\\male\\", {35, 48, 53, 39, 49, 54}, Mode::Chain, 3.5f, 0.25f, 0.5f));
   r.push_back(makeRule("GoblinMaleFlaps", "character\\goblin\\male\\", {5, 14, 23, 8, 17, 26}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  // Creatures (1.18.1 models, reached with display morphs). Tails, ears and feathers only.
+  auto weighted = [](Rule r, std::vector<float> w) {
+    r.boneWeights = std::move(w);
+    return r;
+  };
+  r.push_back(makeRule("CatTail", "creature\\tiger\\", {43, 49, 54, 59}, Mode::Chain, 2.0f, 0.3f, 0.6f));  // panthers, lions, tigers
+  r.push_back(makeRule("CatEars", "creature\\tiger\\", {31, 32}, Mode::Chain, 4.0f, 0.3f, 0.3f));
+  {
+    // the wolf's tail segments are siblings under the pelvis: swing them about the tail base (42), more at the tip
+    Rule w = weighted(makeRule("WolfTail", "creature\\wolf\\", {41, 40, 39, 38}, Mode::Chain, 2.0f, 0.3f, 0.5f), {0.6f, 0.8f, 1.0f, 1.15f});
+    w.root = 42;
+    w.children = false;
+    r.push_back(w);
+  }
+  r.push_back(makeRule("WolfEars", "creature\\wolf\\", {45, 46}, Mode::Chain, 4.0f, 0.3f, 0.3f));
+  r.push_back(makeRule("HorseTail", "creature\\horse\\", {30, 41, 48, 57}, Mode::Chain, 1.8f, 0.3f, 0.6f));
+  r.push_back(makeRule("HorseEars", "creature\\horse\\", {52, 53}, Mode::Chain, 4.0f, 0.3f, 0.3f));
+  r.push_back(makeRule("KodoTail", "creature\\kodobeast\\", {41, 44}, Mode::Chain, 1.6f, 0.3f, 0.5f));
+  r.push_back(makeRule("RaptorTail", "creature\\raptor\\", {16, 28, 36, 43}, Mode::Chain, 2.0f, 0.3f, 0.4f));
+  r.push_back(makeRule("PlainstriderTail", "creature\\tallstrider\\", {7, 8, 9}, Mode::Chain, 3.0f, 0.3f, 0.5f));
+  r.push_back(makeRule("PlainstriderWings", "creature\\tallstrider\\", {17, 22, 18, 23}, Mode::Chain, 3.0f, 0.3f, 0.4f));
+  r.push_back(makeRule("PlainstriderCrest", "creature\\tallstrider\\", {27}, Mode::Chain, 3.5f, 0.3f, 0.4f));
+  // Illusion: toy models (and the NPCs that use them). Recolors share a model, so one rule covers them all: the
+  // six dryads, the four wardens (keeper of the grove), worgen and worgen mage.
+  auto rootTail = [&](const char* name, const char* model, int root, std::vector<int> bones) {
+    std::vector<float> w;
+    for (size_t i = 0; i < bones.size(); ++i) w.push_back(0.4f + 0.8f * (float)i / (float)std::max<size_t>(1, bones.size() - 1));
+    Rule t = weighted(makeRule(name, model, std::move(bones), Mode::Chain, 1.8f, 0.3f, 0.35f), w);
+    t.root = root;
+    t.children = false;
+    return t;
+  };
+  r.push_back(makeRule("SuccubusTail", "creature\\succubus\\", {16, 25, 33, 48, 60}, Mode::Chain, 2.0f, 0.3f, 0.6f));
+  r.push_back(makeRule("SuccubusHair", "creature\\succubus\\", {50, 63, 89}, Mode::Chain, 1.8f, 0.3f, 0.7f));
+  r.push_back(off(makeRule("SuccubusWings", "creature\\succubus\\", {31, 46, 58, 83, 32, 47, 59, 84}, Mode::Chain, 2.5f, 0.35f, 0.3f)));
+  r.push_back(makeRule("IncubusTail", "creature\\incubus_low\\", {11, 18, 30, 40, 51, 60}, Mode::Chain, 2.0f, 0.3f, 0.5f));
+  r.push_back(rootTail("SirenTail", "creature\\nagafemale\\", 23, {24, 25, 26, 27, 28, 29, 30, 31}));
+  r.push_back(rootTail("NagaMaleTail", "creature\\nagamale\\", 24, {25, 26, 27, 28, 29, 30, 31, 32}));
+  r.push_back(makeRule("NagaMaleTendrilHair", "creature\\nagamale\\",
+                       {50, 62, 51, 63, 52, 64, 77, 81, 53, 65, 78, 82, 54, 66, 79, 83, 55, 67, 80, 84}, Mode::Chain, 2.0f, 0.3f, 0.6f));
+  r.push_back(rootTail("FlamewakerTail", "creature\\salamander\\", 21, {22, 23, 24, 25, 26, 27, 28, 29}));
+  r.push_back(makeRule("FlamewakerTendrilHair", "creature\\salamander\\",
+                       {44, 55, 69, 73, 45, 56, 70, 74, 46, 57, 71, 75, 54, 68, 72}, Mode::Chain, 2.0f, 0.3f, 0.6f));
+  r.push_back(makeRule("DryadTail", "creature\\dryad\\", {25, 31, 46}, Mode::Chain, 3.0f, 0.3f, 0.5f));
+  r.push_back(makeRule("DryadHair", "creature\\dryad\\", {48, 67, 49, 68}, Mode::Chain, 1.8f, 0.3f, 0.6f));
+  r.push_back(makeRule("KeeperTail", "creature\\keeperofthegrove\\", {37, 47}, Mode::Chain, 2.5f, 0.3f, 0.5f));
+  r.push_back(makeRule("KeeperHair", "creature\\keeperofthegrove\\", {59, 69}, Mode::Chain, 1.8f, 0.3f, 0.6f));
+  r.push_back(makeRule("HarpyTail", "creature\\harpy\\", {17, 26}, Mode::Chain, 3.0f, 0.3f, 0.5f));
+  r.push_back(makeRule("HarpyHair", "creature\\harpy\\", {53, 63, 68, 54, 64, 55, 65}, Mode::Chain, 1.8f, 0.3f, 0.7f));
+  r.push_back(makeRule("SatyrTail", "creature\\satyr\\", {22, 29, 38, 46, 61, 71, 73}, Mode::Chain, 2.0f, 0.3f, 0.4f));
+  r.push_back(makeRule("SatyrHair", "creature\\satyr\\", {42, 59, 69}, Mode::Chain, 1.8f, 0.3f, 0.6f));
+  r.push_back(makeRule("WorgenTail", "creature\\worgen\\,creature\\worgenmage\\", {8}, Mode::Chain, 2.5f, 0.3f, 0.6f));
+  r.push_back(makeRule("WorgenManeHair", "creature\\worgen\\,creature\\worgenmage\\", {9}, Mode::Chain, 3.0f, 0.35f, 0.3f));
+  r.push_back(makeRule("GnollTail", "creature\\gnoll\\", {9, 16, 24}, Mode::Chain, 2.5f, 0.3f, 0.5f));
   return r;
 }
 
@@ -325,6 +379,8 @@ void setRuleKey(Rule& r, const std::string& key, const std::string& value) {
     r.maxOffset = std::max(0.0f, f);
   } else if (k == "gravity") {
     r.gravity = f;
+  } else if (k == "root") {
+    r.root = trim(value).empty() ? -1 : atoi(value.c_str());
   } else if (k == "children") {
     r.children = f != 0;
   } else if (k == "enabled") {
@@ -374,7 +430,7 @@ int guessCategory(const std::string& ruleName) {
   if (has({"belly", "gut", "tummy"})) return Belly;
   if (has({"chest", "breast", "bust", "pec"})) return Chest;
   if (has({"hair", "braid", "ponytail", "beard", "mane"})) return Hair;  // before tail and ears
-  if (has({"ear"})) return Ears;
+  if (has({"ear", "crest"})) return Ears;
   if (has({"tail"})) return Tail;
   if (has({"flap", "cloth", "skirt", "cape", "robe", "loin"})) return Cloth;
   return Other;
@@ -531,13 +587,14 @@ bool save() {
           "\r\n; Jiggle rules: [jiggle:AnyName] sections. model = path substrings (comma separated, * = any);\r\n"
           "; bones = bone numbers and/or keyN (key bone id); mode = spring (bone moves) or chain (bone swings, e.g.\r\n"
           "; tails); stiffness Hz, damping 0..1, strength, maxOffset yards (chain: radians), gravity (sag),\r\n"
-          "; children 1/0 (move descendants too), enabled 1/0. Physics.Dump(\"humanfemale\") lists a model's bones.\r\n");
+          "; children 1/0 (move descendants too), enabled 1/0, root N (chain: swing about bone N's pivot). Physics.Dump(\"humanfemale\") lists a model's bones.\r\n");
   for (const Rule& r : v.rules) {
     fprintf(f, "\r\n[jiggle:%s]\r\ncategory=%s\r\nmodel=%s\r\nbones=%s\r\nmode=%s\r\n", r.name.c_str(),
             categoryName(r.category), joinList(r.models).c_str(), ruleBones(r).c_str(), r.mode == Mode::Chain ? "chain" : "spring");
     fprintf(f, "stiffness=%g\r\ndamping=%g\r\nstrength=%g\r\nmaxOffset=%g\r\ngravity=%g\r\n", r.stiffness, r.damping,
             r.strength, r.maxOffset, r.gravity);
     fprintf(f, "children=%d\r\nenabled=%d\r\n", r.children ? 1 : 0, r.enabled ? 1 : 0);
+    if (r.root >= 0) fprintf(f, "root=%d\r\n", r.root);
   }
   if (!v.userPresets.empty())
     fprintf(f, "\r\n; Your presets ([preset:Name], saved by Physics.SavePreset): full key names and values.\r\n");

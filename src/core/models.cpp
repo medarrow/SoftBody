@@ -35,6 +35,7 @@ struct SceneData {
   V3 cam{};
   float bestCamDist = 1e9f;   // nearest character this frame (player guess)
   V3 nearestCur{}, nearestPrev{};
+  uintptr_t nearestSharedCur = 0, nearestSharedPrev = 0;  // its model type
   bool haveNearestPrev = false;
 };
 
@@ -144,6 +145,7 @@ void process(uintptr_t model) {
     sd.cur.clear();
     sd.haveNearestPrev = sd.bestCamDist < 1e8f;
     sd.nearestPrev = sd.nearestCur;
+    sd.nearestSharedPrev = sd.nearestSharedCur;
     sd.bestCamDist = 1e9f;
     sd.frame = frame;
     sd.scene = scene;
@@ -159,7 +161,7 @@ void process(uintptr_t model) {
   if (t.character) {
     float r = t.halfWidth * scale * 0.5f;
     sd.cur.push_back(Pusher{base, r < 0.25f ? 0.25f : (r > 2.0f ? 2.0f : r)});
-    if (camDist < sd.bestCamDist) sd.bestCamDist = camDist, sd.nearestCur = base;
+    if (camDist < sd.bestCamDist) sd.bestCamDist = camDist, sd.nearestCur = base, sd.nearestSharedCur = shared;
   }
 
   bool want[16] = {};
@@ -288,6 +290,17 @@ bool worldNearest(V3& out) {
   if (!w || !w->haveNearestPrev) return false;
   out = w->nearestPrev;
   return true;
+}
+
+std::string nearestPath() {
+  lock();
+  std::string out;
+  if (const SceneData* w = worldScene()) {
+    auto it = g_types.find(w->nearestSharedPrev);
+    if (w->haveNearestPrev && it != g_types.end()) out = it->second.path;
+  }
+  unlock();
+  return out;
 }
 
 void fakePush(V3 pos, float radius, float seconds) {

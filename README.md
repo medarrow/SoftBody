@@ -86,6 +86,32 @@ gnome, orc and tauren; the other races' beards are skinned to the jaw or head.
 
 An existing Physics.ini gets new built-in rules once (`general.rulesVersion`), without touching the rules in it.
 
+Creatures and Illusion toys (display morphs; the toys' recolors share a model, so one rule covers them all):
+
+| Model | Rules |
+|---|---|
+| tiger (panthers, lions) | tail 43-49-54-59, ears 31,32 |
+| wolf | tail 41,40,39,38 swinging about 42 (`root`), ears 45,46 |
+| horse | tail 30-41-48-57, ears 52,53 |
+| kodobeast | tail 41-44 |
+| raptor | tail 16-28-36-43 |
+| tallstrider (plainstriders) | tail feathers 7,8,9, wings 17-22 / 18-23, crest 27 |
+| succubus | tail 16-25-33-48-60, hair 50-63-89, wings (off) |
+| incubus_low | tail 11-18-30-40-51-60 |
+| nagafemale\siren | tail 24..31 about 23 |
+| nagamale | tail 25..32 about 24, head tendrils |
+| salamander (Flamewaker) | tail 22..29 about 21, head tendrils |
+| dryad (all six dryads) | tail 25-31-46, hair 48-67 / 49-68 |
+| keeperofthegrove (the four wardens) | tail 37-47, hair 59-69 |
+| harpy | tail 17-26, hair 53-63-68 / 54-64 / 55-65 |
+| satyr | tail 22-29-38-46-61-71-73, hair 42-59-69 |
+| worgen, worgenmage | tail 8, mane 9 |
+| gnoll | tail 9-16-24 |
+
+`root=N` on a chain rule swings each bone about bone N's pivot: for tails whose segments are siblings rather than
+a chain (wolf, naga, siren, salamander), with bone weights growing toward the tip. `Physics.Nearest()` returns the
+model path of the character nearest the camera, which in third person is the player (for finding a morph's model).
+
 ## Categories, presets and the bounce slider
 
 Every jiggle rule has a `category` (chest, belly, hair, ears, tail, cloth, other; guessed from the rule's name when the

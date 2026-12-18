@@ -16,6 +16,7 @@
 //   Physics.Preset([name])        -> applies it (true), or returns the current one ("Custom" after a change)
 //   Physics.SavePreset(name) / Physics.DeletePreset(name) -> true; your presets live in Physics.ini
 //   Physics.Bones("humanfemale")  -> path, boneCount, "bone:parent:vertices,..." (for the bone picker)
+//   Physics.Nearest()             -> model path of the character nearest the camera (usually the player)
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
 // check (0x42A320); the hooks of the DLLs that do the same chain.
@@ -292,6 +293,12 @@ int __fastcall lDeletePreset(void* L) {
   return 1;
 }
 
+// Physics.Nearest() -> model path of the character nearest the camera (in third person: the player)
+int __fastcall lNearest(void* L) {
+  pPushString(L, models::nearestPath().c_str());
+  return 1;
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -308,7 +315,7 @@ int __fastcall lBones(void* L) {
 const LuaReg kFunctions[] = {
     {"Categories", &lCategories}, {"Rules", &lRules}, {"Rule", &lRule}, {"SetRule", &lSetRule},
     {"Presets", &lPresets}, {"Preset", &lPreset}, {"SavePreset", &lSavePreset}, {"DeletePreset", &lDeletePreset},
-    {"Bones", &lBones},
+    {"Bones", &lBones}, {"Nearest", &lNearest},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},

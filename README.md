@@ -1,4 +1,7 @@
-# SoftBody
+# physics.dll
+
+Soft body, foliage and grass physics for the WoW 1.12.1 client (rigid bodies and water are planned). This
+branch grew out of SoftBody.dll (tag `v0.1` on `master`).
 
 Jiggle / soft-body physics for the WoW 1.12.1 (build 5875) client as used by Turtle WoW 1.18.1. It's a DLL
 loaded through the VanillaFixes `dlls.txt`.
@@ -12,12 +15,22 @@ loaded through the VanillaFixes `dlls.txt`.
 - **Ground clutter** (grass and small flowers drawn by the terrain's detail-doodad system) parts around
   characters walking through it and wobbles back.
 
-Settings live in `SoftBody.ini` next to WoW.exe (written with defaults on first start); the log is
-`SoftBody.log`.
+Settings live in `Physics.ini` next to WoW.exe. On first start it is copied from `SoftBody.ini` if that exists,
+otherwise written with defaults. The log is `Physics.log`. physics.dll turns itself off if SoftBody.dll is
+loaded too; `deploy.cmd` takes SoftBody.dll out of `dlls.txt`.
+
+## Source layout
+
+| Folder | |
+|---|---|
+| `src/core` | startup, settings, log, Lua API, and the model pass: the `CM2Model::Animate` hook that hands each model to the modules |
+| `src/softbody` | jiggle rules on character and creature bones |
+| `src/foliage` | bushes and plants lean away from characters |
+| `src/grass` | ground clutter bends around characters |
 
 ## Built-in rules
 
-Female models (bone numbers checked against the skin weights `SoftBody.Dump` reports):
+Female models (bone numbers checked against the skin weights `Physics.Dump` reports):
 
 | Model | Chest (spring) | Chains |
 |---|---|---|
@@ -36,8 +49,8 @@ Hair only moves for hairstyles whose mesh is weighted to those bones (long ponyt
 are rigid on the head bone.
 
 The ini's `[jiggle:Name]` sections replace the built-in list once any exist. Other races need their own
-rules: `/run SoftBody.Dump("character\\orc\\female")` writes every bone (parent, key bone id, pivot; x is
-forward, y left, z up) and, per bone, how many vertices it moves and where (`skin` lines) to `SoftBody.log`, and `SoftBody.Poke(model, bone, x, y, z)` kicks a bone so you
+rules: `/run Physics.Dump("character\\orc\\female")` writes every bone (parent, key bone id, pivot; x is
+forward, y left, z up) and, per bone, how many vertices it moves and where (`skin` lines) to `Physics.log`, and `Physics.Poke(model, bone, x, y, z)` kicks a bone so you
 can see which one it is.
 
 ```ini
@@ -56,14 +69,17 @@ enabled=1
 
 ## Lua API
 
+The table is `Physics`; `SoftBody` is the same API under the old name.
+
+
 | Function | |
 |---|---|
-| `SoftBody.Get(key)` / `Set(key, value)` / `Save()` / `Reload()` / `Defaults()` / `Keys()` | numeric settings (`general.*`, `foliage.*`, `grass.*`, `debug.*`) |
-| `SoftBody.Status()` | enabled, modelTypes, instances, jiggleModels, jiggleBones, plantsBent, pushers, simUsPerSecond, pathOffset, grassRefillsPerSec, grassTuftUpdatesPerSec, grassChunks, grassTuftsMoving |
-| `SoftBody.Dump(filter)` / `Models(filter)` | bones / model paths to the log |
-| `SoftBody.Poke(filter, bone, x, y, z)` | kick a bone (world yards/s) |
-| `SoftBody.FakePush(x, y, z [, seconds [, radius]])` | a virtual character that pushes plants and grass |
-| `SoftBody.GrassChunks([x, y, z])` | chunk count and the nearest grass chunk |
+| `Physics.Get(key)` / `Set(key, value)` / `Save()` / `Reload()` / `Defaults()` / `Keys()` | numeric settings (`general.*`, `foliage.*`, `grass.*`, `debug.*`) |
+| `Physics.Status()` | enabled, modelTypes, instances, jiggleModels, jiggleBones, plantsBent, pushers, simUsPerSecond, pathOffset, grassRefillsPerSec, grassTuftUpdatesPerSec, grassChunks, grassTuftsMoving |
+| `Physics.Dump(filter)` / `Models(filter)` | bones / model paths to the log |
+| `Physics.Poke(filter, bone, x, y, z)` | kick a bone (world yards/s) |
+| `Physics.FakePush(x, y, z [, seconds [, radius]])` | a virtual character that pushes plants and grass |
+| `Physics.GrassChunks([x, y, z])` | chunk count and the nearest grass chunk |
 
 ## How it works
 
@@ -76,5 +92,6 @@ enabled=1
 
 ## Build
 
-`build.cmd` (VS 2022 x86 on D:) builds `build\SoftBody.dll`; `deploy.cmd` copies it next to WoW.exe and adds
-it to `dlls.txt` (WoW must be closed).
+`build.cmd` (VS 2022 x86 on D:) builds `build\physics.dll`; `deploy.cmd` copies it next to WoW.exe and lists it in
+`dlls.txt`. A copy loaded by a running client is renamed out of the way, so that client keeps the old build
+until it restarts.

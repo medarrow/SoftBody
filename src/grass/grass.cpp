@@ -16,9 +16,9 @@
 #include "common.h"
 #include "config.h"
 #include "mathx.h"
-#include "physics.h"
+#include "models.h"
 
-namespace sb::grass {
+namespace px::grass {
 
 namespace {
 
@@ -53,7 +53,7 @@ struct GeomInfo {
 
 std::unordered_map<uint64_t, Tuft> g_tufts;
 std::unordered_map<uintptr_t, GeomInfo> g_geoms;
-std::vector<phys::Pusher> g_push;  // copied once per Render call
+std::vector<models::Pusher> g_push;  // copied once per Render call
 int s_refills = 0, c_refills = 0, s_bent = 0, c_bent = 0;
 DWORD s_statTick = 0;
 
@@ -76,7 +76,7 @@ void dumpChunk(uintptr_t c) {
   __try {
     for (int o = 0; o < 0x140; o += 16) {
       const float* f = reinterpret_cast<const float*>(c + o);
-      SB_LOG("chunk %p +%03X: %12.3f %12.3f %12.3f %12.3f", (void*)c, o, f[0], f[1], f[2], f[3]);
+      PX_LOG("chunk %p +%03X: %12.3f %12.3f %12.3f %12.3f", (void*)c, o, f[0], f[1], f[2], f[3]);
     }
   } __except (EXCEPTION_EXECUTE_HANDLER) {
   }
@@ -213,11 +213,11 @@ void __fastcall hkFill(void* self, void* edx) {
     oFill(self, edx);
     return;
   }
-  phys::lock();
+  models::lock();
   int bad = fillSafe(reinterpret_cast<uintptr_t>(self));
-  phys::unlock();
+  models::unlock();
   if (bad) {
-    if (g_faults++ < 5) SB_LOG("grass: fault in Fill for %p - using the game's own Fill from now on", self);
+    if (g_faults++ < 5) PX_LOG("grass: fault in Fill for %p - using the game's own Fill from now on", self);
     g_disabled = true;
     oFill(self, edx);  // the buffer may still be locked; the game's fill locks again (same as a lost device)
   }
@@ -226,14 +226,14 @@ void __fastcall hkFill(void* self, void* edx) {
 void __fastcall hkRender(void* self, void* edx) {
   uintptr_t geom = reinterpret_cast<uintptr_t>(self);
   if (!g_disabled && cfg::v.enabled && cfg::v.grass) {
-    phys::lock();
-    phys::worldPushers(g_push);
+    models::lock();
+    models::worldPushers(g_push);
     auto it = g_geoms.find(geom);
     bool refill = false;
     {
       uintptr_t dev = rd<uintptr_t>(0xC0ED38);
       V3 cam{};
-      phys::worldCamera(cam);
+      models::worldCamera(cam);
       if (validPtr(dev)) {
         auto top = [dev](int t) {
           uintptr_t st = dev + 0xFD0 + (uintptr_t)t * 0x118;
@@ -242,10 +242,10 @@ void __fastcall hkRender(void* self, void* edx) {
         };
         if (!g_dumped) {
           g_dumped = true;
-          SB_LOG("grass: camera %.2f %.2f %.2f", cam.x, cam.y, cam.z);
+          PX_LOG("grass: camera %.2f %.2f %.2f", cam.x, cam.y, cam.z);
           for (int t = 0; t < 12; ++t) {
             const float* m = top(t);
-            SB_LOG("grass: xform %d depth %u  row0 %.3f %.3f %.3f  t %.3f %.3f %.3f", t, rd<uint32_t>(dev + 0xFD0 + t * 0x118),
+            PX_LOG("grass: xform %d depth %u  row0 %.3f %.3f %.3f  t %.3f %.3f %.3f", t, rd<uint32_t>(dev + 0xFD0 + t * 0x118),
                    m[0], m[1], m[2], m[12], m[13], m[14]);
           }
         }
@@ -254,7 +254,7 @@ void __fastcall hkRender(void* self, void* edx) {
         V3 o{m[12], m[13], m[14]};
         if (g_logged < 2) {
           ++g_logged;
-          SB_LOG("grass: xform %d t %.2f %.2f %.2f, camera global %.2f %.2f %.2f", cfg::v.grassXform & 15, m[12], m[13], m[14],
+          PX_LOG("grass: xform %d t %.2f %.2f %.2f, camera global %.2f %.2f %.2f", cfg::v.grassXform & 15, m[12], m[13], m[14],
                  rd<float>(0xC7CF20), rd<float>(0xC7CF24), rd<float>(0xC7CF28));
         }
         if (cfg::v.grassCamRel) o = o + rd<V3>(0xC7CF20);
@@ -276,7 +276,7 @@ void __fastcall hkRender(void* self, void* edx) {
       for (auto t = g_tufts.begin(); t != g_tufts.end();)
         t = now - t->second.seen > 3000 ? g_tufts.erase(t) : std::next(t);
     }
-    phys::unlock();
+    models::unlock();
     uintptr_t vb = rd<uintptr_t>(geom + 0xC);
     if (refill && validPtr(vb)) {
       *reinterpret_cast<uint8_t*>(vb + 0x1C) = 0;  // contents invalid: Render calls Fill
@@ -295,12 +295,12 @@ bool installHooks() {
                           reinterpret_cast<void**>(&oRender)) == MH_OK &&
             MH_CreateHook(reinterpret_cast<void*>(kChunkRender), reinterpret_cast<void*>(&hkChunk),
                           reinterpret_cast<void**>(&oChunk)) == MH_OK;
-  SB_LOG("grass: detail doodad hooks %s", ok ? "created" : "FAILED");
+  PX_LOG("grass: detail doodad hooks %s", ok ? "created" : "FAILED");
   return ok;
 }
 
 bool nearestChunk(float x, float y, float z, float& cx, float& cy, float& cz, float& dist, int& count) {
-  phys::lock();
+  models::lock();
   bool found = false;
   dist = 1e9f;
   count = (int)g_geoms.size();
@@ -312,17 +312,17 @@ bool nearestChunk(float x, float y, float z, float& cx, float& cy, float& cz, fl
     float d = std::sqrt((mx - x) * (mx - x) + (my - y) * (my - y) + (mz - z) * (mz - z));
     if (d < dist) dist = d, cx = mx, cy = my, cz = mz, found = true;
   }
-  phys::unlock();
+  models::unlock();
   return found;
 }
 
 void stats(int& refillsPerSec, int& bentPerSec, int& chunks, int& tufts) {
-  phys::lock();
+  models::lock();
   refillsPerSec = s_refills;
   bentPerSec = s_bent;
   chunks = (int)g_geoms.size();
   tufts = (int)g_tufts.size();
-  phys::unlock();
+  models::unlock();
 }
 
-}  // namespace sb::grass
+}  // namespace px::grass

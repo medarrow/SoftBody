@@ -3,7 +3,7 @@
 
 #include "common.h"
 
-namespace sb {
+namespace px {
 
 namespace {
 FILE* g_log = nullptr;
@@ -49,4 +49,4 @@ void logf(const char* fmt, ...) {
 }
 
 
-}  // namespace sb
+}  // namespace px

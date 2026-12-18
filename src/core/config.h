@@ -1,4 +1,4 @@
-// SoftBody settings, stored in SoftBody.ini next to WoW.exe.
+// Settings, stored in Physics.ini next to WoW.exe (read once from SoftBody.ini when Physics.ini is missing).
 //  - numeric keys "section.key" (general.*, foliage.*, debug.*), readable/settable from Lua;
 //  - [foliage] match / exclude lists (model path substrings);
 //  - any number of [jiggle:Name] rule sections that pick bones of matching models.
@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace sb::cfg {
+namespace px::cfg {
 
 struct Key {
   const char* name;     // "section.key"
@@ -56,7 +56,7 @@ struct Values {
 extern Values v;
 extern volatile long generation;  // bumped on every change, so caches can rebuild
 
-bool load();          // reads SoftBody.ini (writes it with defaults if missing)
+bool load();          // reads Physics.ini (else SoftBody.ini, then saves Physics.ini; else writes defaults)
 bool save();
 void resetDefaults();
 bool get(const char* name, double& out);
@@ -68,4 +68,4 @@ const std::string& iniPath();
 // Lower-cases and turns '/' into '\'.
 std::string normPath(const std::string& s);
 
-}  // namespace sb::cfg
+}  // namespace px::cfg

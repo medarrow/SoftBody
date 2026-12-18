@@ -1,4 +1,5 @@
-// SoftBody - jiggle / soft-body / foliage-bend physics for the WoW 1.12.1 (build 5875) client.
+// physics.dll - soft body, foliage and grass physics (rigid bodies and water to come) for the WoW 1.12.1
+// (build 5875) client.
 // Shared helpers: logging, client addresses, small utilities.
 #pragma once
 
@@ -7,16 +8,16 @@
 #include <cstdint>
 #include <string>
 
-#ifndef SOFTBODY_VERSION
-#define SOFTBODY_VERSION "0.1.0"
+#ifndef PHYSICS_VERSION
+#define PHYSICS_VERSION "0.2.0"
 #endif
 
-namespace sb {
+namespace px {
 
 // ---------------------------------------------------------------- logging (log.cpp)
 void logInit(const std::string& path);
 void logf(const char* fmt, ...);
-#define SB_LOG(...) ::sb::logf(__VA_ARGS__)
+#define PX_LOG(...) ::px::logf(__VA_ARGS__)
 
 // Folder of WoW.exe, with a trailing backslash.
 const std::string& gameDir();
@@ -81,4 +82,4 @@ inline T rd(uintptr_t a) { return *reinterpret_cast<T*>(a); }
 
 inline bool validPtr(uintptr_t p) { return p > 0x10000 && p < 0xFFFE0000u; }  // large-address aware; M2 data may be unaligned
 
-}  // namespace sb
+}  // namespace px

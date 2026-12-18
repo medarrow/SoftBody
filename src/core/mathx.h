@@ -3,7 +3,7 @@
 
 #include <cmath>
 
-namespace sb {
+namespace px {
 
 struct V3 {
   float x, y, z;
@@ -75,4 +75,4 @@ inline M44 translation(V3 t) {
   return r;
 }
 
-}  // namespace sb
+}  // namespace px

@@ -8,7 +8,7 @@
 
 #include "common.h"
 
-namespace sb::cfg {
+namespace px::cfg {
 
 Values v{};
 volatile long generation = 1;
@@ -16,7 +16,7 @@ volatile long generation = 1;
 namespace {
 
 Key g_keys[] = {
-    {"general.enabled", 1, 0, 1, "1 = SoftBody on, 0 = everything off", 0},
+    {"general.enabled", 1, 0, 1, "1 = physics on, 0 = everything off", 0},
     {"general.characters", 1, 0, 1, "1 = jiggle rules on character and creature bones", 0},
     {"general.foliage", 1, 0, 1, "1 = bushes, grass and other plants bend away from characters and sway", 0},
     {"general.grass", 1, 0, 1, "1 = ground clutter (grass, small flowers) bends away from characters walking through it", 0},
@@ -39,7 +39,7 @@ Key g_keys[] = {
     {"grass.maxBend", 1.4, 0, 4, "largest slope grass bends to (1 = 45 degrees)", 0},
     {"debug.grassXform", 8, 0, 15, "Gx transform stack holding a grass chunk's (camera-relative) world matrix", 0},
     {"debug.grassCamRel", 1, 0, 1, "1 = that matrix is relative to the camera", 0},
-    {"debug.log", 0, 0, 1, "1 = log every model SoftBody sees for the first time to SoftBody.log", 0},
+    {"debug.log", 0, 0, 1, "1 = log every model seen for the first time to Physics.log", 0},
 };
 constexpr int kCount = sizeof(g_keys) / sizeof(g_keys[0]);
 
@@ -114,7 +114,7 @@ void refresh() {
   InterlockedIncrement(&generation);
 }
 
-// Built-in jiggle rules. Bone numbers come from SoftBody.Dump() on the 1.12 character models.
+// Built-in jiggle rules. Bone numbers come from Physics.Dump() on the 1.12 character models.
 Rule makeRule(const char* name, const char* model, std::vector<int> bones, Mode mode, float hz, float zeta, float maxOff) {
   Rule r;
   r.name = name;
@@ -140,8 +140,8 @@ std::vector<Rule> defaultRules() {
   r.push_back(makeRule("HumanFemaleChest", "character\\human\\female\\", {9, 10}, Mode::Spring, 4.2f, 0.2f, 0.045f));
   r.push_back(makeRule("HumanFemaleHair", "character\\human\\female\\", {31, 37, 42, 47}, Mode::Chain, 1.8f, 0.3f, 0.8f));
   r.push_back(makeRule("HumanFemaleFlaps", "character\\human\\female\\", {7, 14, 8, 15}, Mode::Chain, 2.5f, 0.35f, 0.6f));
-  // Other female races (bone numbers from SoftBody.Dump of the 1.18.1 models; high elf = bloodelf, undead = scourge).
-  // Checked against skin weights (SoftBody.Dump): dwarf has one bust bone, gnome's chest bones carry no
+  // Other female races (bone numbers from Physics.Dump of the 1.18.1 models; high elf = bloodelf, undead = scourge).
+  // Checked against skin weights (Physics.Dump): dwarf has one bust bone, gnome's chest bones carry no
   // vertices, and gnome, undead and troll hair is rigid on the head bone.
   r.push_back(makeRule("NightElfFemaleChest", "character\\nightelf\\female\\", {9, 10}, Mode::Spring, 4.2f, 0.2f, 0.05f));
   r.push_back(makeRule("NightElfFemaleHair", "character\\nightelf\\female\\", {35, 43, 48}, Mode::Chain, 1.8f, 0.3f, 0.8f));
@@ -226,7 +226,7 @@ std::string normPath(const std::string& s) {
 }
 
 const std::string& iniPath() {
-  if (g_ini.empty()) g_ini = gameDir() + "SoftBody.ini";
+  if (g_ini.empty()) g_ini = gameDir() + "Physics.ini";
   return g_ini;
 }
 
@@ -238,13 +238,11 @@ void resetDefaults() {
   refresh();
 }
 
-bool load() {
-  resetDefaults();
-  FILE* f = fopen(iniPath().c_str(), "rb");
-  if (!f) {
-    SB_LOG("config: %s missing - writing defaults", iniPath().c_str());
-    return save();
-  }
+namespace {
+// Reads an ini over the current values. False if the file can't be opened.
+bool parse(const std::string& path) {
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return false;
   std::vector<Rule> rules;
   bool sawRules = false;
   std::string section;
@@ -289,15 +287,29 @@ bool load() {
   fclose(f);
   if (sawRules) v.rules = rules;
   refresh();
-  SB_LOG("config: loaded %s (%d jiggle rules)", iniPath().c_str(), (int)v.rules.size());
+  PX_LOG("config: loaded %s (%d jiggle rules)", path.c_str(), (int)v.rules.size());
   return true;
+}
+}  // namespace
+
+bool load() {
+  resetDefaults();
+  if (parse(iniPath())) return true;
+  // first start of physics.dll: carry over the SoftBody.dll settings
+  std::string old = gameDir() + "SoftBody.ini";
+  if (parse(old)) {
+    PX_LOG("config: %s missing - settings taken from %s", iniPath().c_str(), old.c_str());
+    return save();
+  }
+  PX_LOG("config: %s missing - writing defaults", iniPath().c_str());
+  return save();
 }
 
 bool save() {
   FILE* f = fopen(iniPath().c_str(), "wb");
   if (!f) return false;
-  fprintf(f, "; SoftBody %s settings. Saved by the DLL; edit while the game is closed, or call SoftBody.Reload().\r\n",
-          SOFTBODY_VERSION);
+  fprintf(f, "; physics.dll %s settings. Saved by the DLL; edit while the game is closed, or call Physics.Reload().\r\n",
+          PHYSICS_VERSION);
   std::string section;
   for (auto& k : g_keys) {
     std::string name = k.name;
@@ -317,7 +329,7 @@ bool save() {
           "\r\n; Jiggle rules: [jiggle:AnyName] sections. model = path substrings (comma separated, * = any);\r\n"
           "; bones = bone numbers and/or keyN (key bone id); mode = spring (bone moves) or chain (bone swings, e.g.\r\n"
           "; tails); stiffness Hz, damping 0..1, strength, maxOffset yards (chain: radians), gravity (sag),\r\n"
-          "; children 1/0 (move descendants too), enabled 1/0. SoftBody.Dump(\"humanfemale\") lists a model's bones.\r\n");
+          "; children 1/0 (move descendants too), enabled 1/0. Physics.Dump(\"humanfemale\") lists a model's bones.\r\n");
   for (const Rule& r : v.rules) {
     fprintf(f, "\r\n[jiggle:%s]\r\nmodel=%s\r\nbones=%s\r\nmode=%s\r\n", r.name.c_str(), joinList(r.models).c_str(),
             ruleBones(r).c_str(), r.mode == Mode::Chain ? "chain" : "spring");
@@ -347,4 +359,4 @@ bool set(const char* name, double value) {
 int count() { return kCount; }
 const Key& at(int i) { return g_keys[i]; }
 
-}  // namespace sb::cfg
+}  // namespace px::cfg

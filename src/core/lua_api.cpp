@@ -1,12 +1,13 @@
-// Lua API, registered as the global table `SoftBody` in the interface's Lua state:
-//   SoftBody.Get("foliage.push") / SoftBody.Set("foliage.push", 1.2) / Save() / Reload() / Defaults() / Keys()
-//   SoftBody.Status() -> enabled, modelTypes, instances, jiggleModels, jiggleBones, plantsBent, pushers,
-//                        simMicrosecondsPerSecond, pathOffset, grassRefillsPerSec, grassTuftUpdatesPerSec,
-//                        grassChunks, grassTuftsMoving
-//   SoftBody.Dump("humanfemale")   -> number of model types whose bones were written to SoftBody.log
-//   SoftBody.Models("bush")        -> count, first path (all listed in SoftBody.log)
-//   SoftBody.Poke("humanfemale", bone, x, y, z) -> kicks a bone (world yards/s; x north, y west, z up)
-//   SoftBody.Version
+// Lua API, registered as the global table `Physics` (and `SoftBody`, the name SoftBody.dll used) in the
+// interface's Lua state:
+//   Physics.Get("foliage.push") / Physics.Set("foliage.push", 1.2) / Save() / Reload() / Defaults() / Keys()
+//   Physics.Status() -> enabled, modelTypes, instances, jiggleModels, jiggleBones, plantsBent, pushers,
+//                       simMicrosecondsPerSecond, pathOffset, grassRefillsPerSec, grassTuftUpdatesPerSec,
+//                       grassChunks, grassTuftsMoving
+//   Physics.Dump("humanfemale")   -> number of model types whose bones were written to Physics.log
+//   Physics.Models("bush")        -> count, first path (all listed in Physics.log)
+//   Physics.Poke("humanfemale", bone, x, y, z) -> kicks a bone (world yards/s; x north, y west, z up)
+//   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
 // check (0x42A320); the hooks of the DLLs that do the same chain.
 
@@ -16,9 +17,10 @@
 #include "common.h"
 #include "config.h"
 #include "grass.h"
-#include "physics.h"
+#include "models.h"
+#include "softbody.h"
 
-namespace sb::lua {
+namespace px::lua {
 
 namespace {
 
@@ -74,9 +76,9 @@ int __fastcall lSet(void* L) {
   if (pGetTop(L) >= 2 && pType(L, 1) == kTString && (pType(L, 2) == kTNumber || pType(L, 2) == kTString)) {
     std::string k = pToString(L, 1);
     double v = pToNumber(L, 2);
-    phys::lock();
+    models::lock();
     ok = cfg::set(k.c_str(), v);
-    phys::unlock();
+    models::unlock();
   }
   if (ok)
     pPushBoolean(L, 1);
@@ -86,25 +88,25 @@ int __fastcall lSet(void* L) {
 }
 
 int __fastcall lSave(void* L) {
-  phys::lock();
+  models::lock();
   bool ok = cfg::save();
-  phys::unlock();
+  models::unlock();
   pPushBoolean(L, ok ? 1 : 0);
   return 1;
 }
 
 int __fastcall lReload(void* L) {
-  phys::lock();
+  models::lock();
   bool ok = cfg::load();
-  phys::unlock();
+  models::unlock();
   pPushBoolean(L, ok ? 1 : 0);
   return 1;
 }
 
 int __fastcall lDefaults(void* L) {
-  phys::lock();
+  models::lock();
   cfg::resetDefaults();
-  phys::unlock();
+  models::unlock();
   pPushBoolean(L, 1);
   return 1;
 }
@@ -116,15 +118,15 @@ int __fastcall lKeys(void* L) {
 }
 
 int __fastcall lStatus(void* L) {
-  phys::Stats s = phys::stats();
+  models::Stats s = models::stats();
   pPushBoolean(L, cfg::v.enabled ? 1 : 0);
   pPushNumber(L, s.sharedTypes);
   pPushNumber(L, s.instances);
-  pPushNumber(L, s.jiggleModels);
-  pPushNumber(L, s.jiggleBones);
-  pPushNumber(L, s.foliageModels);
+  pPushNumber(L, s.counters[models::JiggleModels]);
+  pPushNumber(L, s.counters[models::JiggleBones]);
+  pPushNumber(L, s.counters[models::PlantsBent]);
   pPushNumber(L, s.pushers);
-  pPushNumber(L, s.usPerFrame);
+  pPushNumber(L, s.usPerSec);
   pPushNumber(L, s.pathOffset);
   int refills, bent, chunks, tufts;
   grass::stats(refills, bent, chunks, tufts);
@@ -136,32 +138,32 @@ int __fastcall lStatus(void* L) {
 }
 
 int __fastcall lDump(void* L) {
-  pPushNumber(L, phys::dump(argStr(L, 1)));
+  pPushNumber(L, models::dump(argStr(L, 1)));
   return 1;
 }
 
 int __fastcall lModels(void* L) {
   std::string first;
-  pPushNumber(L, phys::listModels(argStr(L, 1), &first));
+  pPushNumber(L, models::listModels(argStr(L, 1), &first));
   pPushString(L, first.c_str());
   return 2;
 }
 
 int __fastcall lPoke(void* L) {
-  int n = phys::poke(argStr(L, 1), (int)argNum(L, 2, 0), (float)argNum(L, 3, 0), (float)argNum(L, 4, 0),
+  int n = softbody::poke(argStr(L, 1), (int)argNum(L, 2, 0), (float)argNum(L, 3, 0), (float)argNum(L, 4, 0),
                      (float)argNum(L, 5, 3));
   pPushNumber(L, n);
   return 1;
 }
 
-// SoftBody.FakePush(x, y, z [, seconds [, radius]]): a virtual character there (world coords as UnitPosition)
+// Physics.FakePush(x, y, z [, seconds [, radius]]): a virtual character there (world coords as UnitPosition)
 int __fastcall lFakePush(void* L) {
-  phys::fakePush(V3{(float)argNum(L, 1, 0), (float)argNum(L, 2, 0), (float)argNum(L, 3, 0)}, (float)argNum(L, 5, 0.4),
+  models::fakePush(V3{(float)argNum(L, 1, 0), (float)argNum(L, 2, 0), (float)argNum(L, 3, 0)}, (float)argNum(L, 5, 0.4),
                  (float)argNum(L, 4, 2));
   return 0;
 }
 
-// SoftBody.GrassChunks([x, y, z]) -> chunks, nearestX, nearestY, nearestZ, distance (default: around the player)
+// Physics.GrassChunks([x, y, z]) -> chunks, nearestX, nearestY, nearestZ, distance (default: around the player)
 int __fastcall lGrassChunks(void* L) {
   float cx = 0, cy = 0, cz = 0, d = 0;
   int n = 0;
@@ -182,25 +184,31 @@ const LuaReg kFunctions[] = {
     {nullptr, nullptr},
 };
 
+// Registers the API table under `name`; returns the Lua state's stack to where it was.
+void openLib(void* L, const char* name) {
+  int top = pGetTop(L);
+  pOpenLib(L, name, kFunctions, 0);  // leaves the table on the stack
+  pPushString(L, "Version");
+  pPushString(L, PHYSICS_VERSION);
+  pSetTable(L, -3);
+  pSetTop(L, top);
+}
+
 void ensureRegistered() {
   if (!oCheck) return;
   void* L = pGetContext();
   if (!validPtr(reinterpret_cast<uintptr_t>(L))) return;
   if (L == g_registeredIn) {
-    pPushString(L, "SoftBody");
+    pPushString(L, "Physics");
     pGetTable(L, kGlobals);
     bool present = pType(L, -1) != kTNil;
     pSetTop(L, -2);
     if (present) return;
   }
-  int top = pGetTop(L);
-  pOpenLib(L, "SoftBody", kFunctions, 0);  // leaves the table on the stack
-  pPushString(L, "Version");
-  pPushString(L, SOFTBODY_VERSION);
-  pSetTable(L, -3);
-  pSetTop(L, top);
+  openLib(L, "Physics");
+  openLib(L, "SoftBody");  // the SoftBody.dll name, so old macros keep working
   g_registeredIn = L;
-  SB_LOG("lua: SoftBody API registered in Lua state %p", L);
+  PX_LOG("lua: Physics API registered in Lua state %p", L);
 }
 
 void __fastcall hkTick(void* self, void* edx) {
@@ -215,8 +223,8 @@ bool installHooks() {
                           reinterpret_cast<void**>(&oCheck)) == MH_OK;
   ok = ok && MH_CreateHook(reinterpret_cast<void*>(addr::WeatherUpdate), reinterpret_cast<void*>(&hkTick),
                            reinterpret_cast<void**>(&oTick)) == MH_OK;
-  SB_LOG("lua: hooks %s", ok ? "created" : "FAILED (the Lua API stays off)");
+  PX_LOG("lua: hooks %s", ok ? "created" : "FAILED (the Lua API stays off)");
   return ok;
 }
 
-}  // namespace sb::lua
+}  // namespace px::lua

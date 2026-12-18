@@ -19,11 +19,14 @@
 //   Physics.Nearest()             -> model path of the character nearest the camera (usually the player)
 //   Physics.Who()                 -> units seen, models of: you, your group, other players, NPCs
 //   Physics.FindModelOffset()     -> (debug) the unit -> model pointer offset, with a report
+//   Physics.Profile([name|"Auto"]) -> sets the performance profile, or returns mode, active profile, zone report
+//   Physics.Profiles()            -> Raid, Normal, City
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
 // check (0x42A320); the hooks of the DLLs that do the same chain.
 
 #include <cstring>
+#include <vector>
 
 #include "MinHook.h"
 #include "common.h"
@@ -56,6 +59,7 @@ const auto pPushString = reinterpret_cast<void(__fastcall*)(void*, const char*)>
 const auto pPushBoolean = reinterpret_cast<void(__fastcall*)(void*, int)>(addr::lua_pushboolean);
 const auto pGetTable = reinterpret_cast<void(__fastcall*)(void*, int)>(addr::lua_gettable);
 const auto pSetTable = reinterpret_cast<void(__fastcall*)(void*, int)>(addr::lua_settable);
+const auto pExecute = reinterpret_cast<bool(__fastcall*)(const char* script, const char* name)>(0x704CD0);  // FrameScript_Execute
 const auto pOpenLib = reinterpret_cast<void(__fastcall*)(void*, const char*, const LuaReg*, int)>(addr::luaL_openlib);
 
 typedef void(__fastcall* CheckFn)(uint32_t);
@@ -320,6 +324,38 @@ int __fastcall lWho(void* L) {
   return 5;
 }
 
+// Physics.Context(zone, instanceType, raidMembers): the zone report (sent by the DLL's own chunk every 2 s)
+int __fastcall lContext(void* L) {
+  models::lock();
+  cfg::zoneReport(argStr(L, 1), argStr(L, 2), (int)argNum(L, 3, 0));
+  models::unlock();
+  return 0;
+}
+
+// Physics.Profile([name or "Auto"]) -> sets it (true); without an argument: mode, active profile, zone report
+int __fastcall lProfile(void* L) {
+  if (pGetTop(L) >= 1 && pType(L, 1) == kTString) {
+    models::lock();
+    bool ok = cfg::setProfileMode(argStr(L, 1));
+    models::unlock();
+    if (ok)
+      pPushBoolean(L, 1);
+    else
+      pPushNil(L);
+    return 1;
+  }
+  pPushString(L, cfg::v.profileMode.c_str());
+  pPushString(L, cfg::v.activeProfile.c_str());
+  pPushString(L, cfg::v.context.c_str());
+  return 3;
+}
+
+int __fastcall lProfiles(void* L) {
+  std::vector<std::string> n = cfg::profileNames();
+  for (const std::string& s : n) pPushString(L, s.c_str());
+  return (int)n.size();
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -336,7 +372,7 @@ int __fastcall lBones(void* L) {
 const LuaReg kFunctions[] = {
     {"Categories", &lCategories}, {"Rules", &lRules}, {"Rule", &lRule}, {"SetRule", &lSetRule},
     {"Presets", &lPresets}, {"Preset", &lPreset}, {"SavePreset", &lSavePreset}, {"DeletePreset", &lDeletePreset},
-    {"Bones", &lBones}, {"Nearest", &lNearest}, {"FindModelOffset", &lFindModelOffset}, {"Who", &lWho},
+    {"Bones", &lBones}, {"Nearest", &lNearest}, {"FindModelOffset", &lFindModelOffset}, {"Who", &lWho}, {"Context", &lContext}, {"Profile", &lProfile}, {"Profiles", &lProfiles},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},
@@ -374,6 +410,15 @@ void __fastcall hkTick(void* self, void* edx) {
   oTick(self, edx);
   ensureRegistered();
   units::tick();
+  // every 2 s: report the zone so Auto can pick a performance profile
+  static DWORD last = 0;
+  DWORD now = GetTickCount();
+  if (g_registeredIn && now - last > 2000) {
+    last = now;
+    pExecute("if Physics and Physics.Context then local k if IsInInstance then local _, t = IsInInstance() k = t end "
+             "Physics.Context(GetRealZoneText() or '', k or '', GetNumRaidMembers and GetNumRaidMembers() or 0) end",
+             "physics.dll");
+  }
 }
 
 }  // namespace

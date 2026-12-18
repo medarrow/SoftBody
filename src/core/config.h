@@ -75,6 +75,12 @@ struct Values {
   int whoMask[8];                  // per category: units::Who bits allowed (who.* and cat.<name>.who)
   int maxModels;     // most characters that jiggle at once (the nearest)
   std::string preset;               // last preset applied, "Custom" after a change
+  // Performance profiles (Raid, Normal, City): each holds the profile keys; picked by zone when profileMode = Auto.
+  std::vector<Preset> profiles;
+  std::string profileMode = "Auto";  // "Auto" or a profile name
+  std::string activeProfile;         // the one applied now
+  std::string context;               // last zone report: "raid", "city" or "normal" (and the zone)
+  std::vector<std::string> cities, battlegrounds;  // lower case zone names
   std::vector<Preset> userPresets;
   std::vector<std::string> folMatch, folExclude;
   std::vector<Rule> rules;
@@ -88,7 +94,7 @@ bool save();
 void resetDefaults();
 bool get(const char* name, double& out);
 bool set(const char* name, double value);  // clamps; refreshes `v`
-bool setString(const char* name, const char* value);  // non-numeric keys: general.preset (applies it)
+bool setString(const char* name, const char* value);  // non-numeric keys: general.preset, general.profile
 int count();
 const Key& at(int i);
 const std::string& iniPath();
@@ -105,6 +111,11 @@ std::vector<std::string> presetNames();
 bool applyPreset(const std::string& name);
 bool savePreset(const std::string& name);    // current values as a user preset (saves the ini)
 bool deletePreset(const std::string& name);  // user presets only
+
+// Performance profiles
+std::vector<std::string> profileNames();
+bool setProfileMode(const std::string& mode);  // "Auto" or a profile name
+void zoneReport(const std::string& zone, const std::string& instanceType, int raidMembers);  // picks one in Auto
 
 // Lower-cases and turns '/' into '\'.
 std::string normPath(const std::string& s);

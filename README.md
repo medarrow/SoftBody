@@ -122,6 +122,17 @@ units (ClntObjMgrEnumVisibleObjects 0x468380, ClntObjMgrObjectPtr 0x468460, GetG
 party, raid and pet tokens) and reads each unit's CM2Model pointer at CGUnit_C+0xD8 (`debug.unitModelOffset`,
 found with `Physics.FindModelOffset()`). `Physics.Who()` counts the models per class.
 
+## Performance profiles
+
+Raid, Normal and City each hold the `who.*` switches, `general.maxModels`, `general.distance`,
+`foliage.playerOnly`, `general.foliage` and `general.grass`. With `general.profile=Auto` the DLL runs a small Lua
+chunk every 2 seconds (FrameScript_Execute 0x704CD0) that reports the zone, the instance type (IsInInstance, when
+ClassicAPI provides it) and the raid size: raid and battleground instances, the `profiles.battlegrounds` zones and
+(with `profiles.raidGroups`) raid groups use Raid; the `profiles.cities` zones use City; everywhere else Normal.
+Set `general.profile` (or `Physics.Profile("City")`) to pin one. Changes made while a profile is active stay in
+that profile, so Normal keeps your own settings. Defaults: Raid = you and your group only, nearest 10, 40 yards,
+only you push plants; City = no NPCs, nearest 15, 40 yards, only you push plants.
+
 ## Categories, presets and the bounce slider
 
 Every jiggle rule has a `category` (chest, belly, hair, ears, tail, cloth, other; guessed from the rule's name when the

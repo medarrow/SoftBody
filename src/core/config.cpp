@@ -29,6 +29,7 @@ const Key kBaseKeys[] = {
     {"who.group", 1, 0, 1, "1 = on your party and raid members (and their pets)", 0},
     {"who.players", 1, 0, 1, "1 = on other players", 0},
     {"who.npcs", 1, 0, 1, "1 = on NPCs and creatures", 0},
+    {"profiles.raidGroups", 1, 0, 1, "1 = being in a raid group counts as Raid (not only raid and battleground instances)", 0},
     {"foliage.radius", 1.4, 0, 10, "yards: how close a character must be to push a plant", 0},
     {"foliage.push", 0.9, 0, 4, "how far plants bend away from a character (slope at the edge of the radius)", 0},
     {"foliage.stiffness", 2.2, 0.1, 20, "Hz: how fast a plant springs back", 0},
@@ -102,6 +103,24 @@ const char* kDefaultMatch =
 const char* kDefaultExclude = "tree,rock,boulder,stump,log,fence,building,wall,house,trunk,root";
 
 std::string g_ini;
+
+// Performance profiles: the keys a profile holds, and the built-in values.
+const char* kProfileKeys[] = {"who.self", "who.group", "who.players", "who.npcs", "general.maxModels", "general.distance",
+                              "foliage.playerOnly", "general.foliage", "general.grass"};
+const char* kDefaultCities = "stormwind city,ironforge,darnassus,orgrimmar,thunder bluff,undercity,alah'thalas";
+const char* kDefaultBattlegrounds = "warsong gulch,arathi basin,alterac valley";
+
+std::vector<Preset> defaultProfiles() {
+  auto mk = [](const char* name, std::vector<double> vals) {
+    Preset p{name, {}};
+    for (size_t i = 0; i < vals.size(); ++i) p.values.emplace_back(kProfileKeys[i], vals[i]);
+    return p;
+  };
+  //                 self group players npcs maxModels distance playerOnly foliage grass
+  return {mk("Raid", {1, 1, 0, 0, 10, 40, 1, 1, 1}),    // you and your group only, nearest 10, plants: only you push
+          mk("Normal", {1, 1, 1, 1, 60, 60, 0, 1, 1}),  // the defaults
+          mk("City", {1, 1, 1, 0, 15, 40, 1, 1, 1})};   // crowds: no NPCs, nearest 15
+}
 
 // Bumped when built-in rules are added; an ini with an older rulesVersion gets the missing ones appended once.
 //   1 = SoftBody v0 (female rules), 2 = male rules, 3 = creatures
@@ -464,6 +483,11 @@ void resetDefaults() {
   v.preset = "Subtle";
   v.folMatch = splitList(kDefaultMatch);
   v.folExclude = splitList(kDefaultExclude);
+  v.profiles = defaultProfiles();
+  v.profileMode = "Auto";
+  v.activeProfile.clear();
+  v.cities = splitList(kDefaultCities);
+  v.battlegrounds = splitList(kDefaultBattlegrounds);
   v.rules = defaultRules();
   refresh();
 }
@@ -477,6 +501,7 @@ bool parse(const std::string& path) {
   bool sawRules = false;
   std::vector<Preset> presets;
   bool sawPresets = false;
+  std::vector<Preset> profiles = defaultProfiles();
   g_iniRulesVersion = 1;
   std::string section;
   Rule* cur = nullptr;
@@ -500,6 +525,12 @@ bool parse(const std::string& path) {
         cur = &rules.back();
         cur->name = name;
         cur->category = -1;  // guessed from the name unless the section says
+      } else if (low.rfind("profile:", 0) == 0) {
+        curPreset = nullptr;
+        for (Preset& pr : profiles)
+          if (_stricmp(pr.name.c_str(), name.c_str()) == 0) curPreset = &pr;
+        if (!curPreset) profiles.push_back(Preset{name, {}}), curPreset = &profiles.back();
+        curPreset->values.clear();
       } else if (low.rfind("preset", 0) == 0) {
         sawPresets = true;
         presets.emplace_back();
@@ -524,6 +555,12 @@ bool parse(const std::string& path) {
     std::string full = section + "." + key;
     if (_stricmp(full.c_str(), "general.preset") == 0) {
       v.preset = value;
+    } else if (_stricmp(full.c_str(), "general.profile") == 0) {
+      v.profileMode = value.empty() ? "Auto" : value;
+    } else if (_stricmp(full.c_str(), "profiles.cities") == 0) {
+      v.cities = splitList(value);
+    } else if (_stricmp(full.c_str(), "profiles.battlegrounds") == 0) {
+      v.battlegrounds = splitList(value);
     } else if (_stricmp(full.c_str(), "general.rulesVersion") == 0) {
       g_iniRulesVersion = atoi(value.c_str());
     } else if (_stricmp(full.c_str(), "foliage.match") == 0) {
@@ -548,6 +585,8 @@ bool parse(const std::string& path) {
   }
   if (sawRules) v.rules = rules;
   if (sawPresets) v.userPresets = presets;
+  v.profiles = profiles;
+  v.activeProfile.clear();
   refresh();
   PX_LOG("config: loaded %s (%d jiggle rules)", path.c_str(), (int)v.rules.size());
   return true;
@@ -567,7 +606,18 @@ bool load() {
   return save();
 }
 
+namespace {
+// Writes the current values of the profile keys back into the active profile (changes made while it is active).
+void snapshotActive() {
+  for (Preset& p : v.profiles)
+    if (_stricmp(p.name.c_str(), v.activeProfile.c_str()) == 0)
+      for (auto& kv : p.values)
+        if (Key* k = find(kv.first.c_str())) kv.second = k->value;
+}
+}  // namespace
+
 bool save() {
+  snapshotActive();
   FILE* f = fopen(iniPath().c_str(), "wb");
   if (!f) return false;
   fprintf(f, "; physics.dll %s settings. Saved by the DLL; edit while the game is closed, or call Physics.Reload().\r\n",
@@ -583,8 +633,14 @@ bool save() {
       if (sec == "general") {
         fprintf(f, "; the last preset picked (Custom after a change)\r\npreset=%s\r\n", v.preset.c_str());
         fprintf(f, "; built-in rule set this file has (newer built-in rules are added once)\r\nrulesVersion=%d\r\n", kRulesVersion);
+        fprintf(f, "; performance profile: Auto (by zone) or Raid, Normal, City\r\nprofile=%s\r\n", v.profileMode.c_str());
       }
       if (sec == "cat") fprintf(f, "; per rule category (chest, hair, ears, tail, cloth, other): multipliers on its rules\r\n");
+      if (sec == "profiles") {
+        fprintf(f, "; zones (lower case) for the City profile, and battleground zones for the Raid profile (raid and\r\n"
+                   "; battleground instances count anyway when IsInInstance is available)\r\n");
+        fprintf(f, "cities=%s\r\nbattlegrounds=%s\r\n", joinList(v.cities).c_str(), joinList(v.battlegrounds).c_str());
+      }
       if (sec == "foliage") {
         fprintf(f, "; model path substrings: models that bend (match) unless they contain an exclude word\r\n");
         fprintf(f, "match=%s\r\nexclude=%s\r\n", joinList(v.folMatch).c_str(), joinList(v.folExclude).c_str());
@@ -606,6 +662,11 @@ bool save() {
             r.strength, r.maxOffset, r.gravity);
     fprintf(f, "children=%d\r\nenabled=%d\r\n", r.children ? 1 : 0, r.enabled ? 1 : 0);
     if (r.root >= 0) fprintf(f, "root=%d\r\n", r.root);
+  }
+  fprintf(f, "\r\n; Performance profiles: the values each one sets. Changes made while a profile is active are kept in it.\r\n");
+  for (const Preset& p : v.profiles) {
+    fprintf(f, "\r\n[profile:%s]\r\n", p.name.c_str());
+    for (const auto& kv : p.values) fprintf(f, "%s=%g\r\n", kv.first.c_str(), kv.second);
   }
   if (!v.userPresets.empty())
     fprintf(f, "\r\n; Your presets ([preset:Name], saved by Physics.SavePreset): full key names and values.\r\n");
@@ -635,6 +696,7 @@ bool set(const char* name, double value) {
 
 bool setString(const char* name, const char* value) {
   if (_stricmp(name, "general.preset") == 0) return applyPreset(value);
+  if (_stricmp(name, "general.profile") == 0) return setProfileMode(value);
   return false;
 }
 
@@ -729,6 +791,68 @@ bool deletePreset(const std::string& name) {
   if (it == v.userPresets.end()) return false;
   v.userPresets.erase(it);
   return save();
+}
+
+// ------------------------------------------------------------------ performance profiles
+namespace {
+const Preset* findProfile(const std::string& name) {
+  for (const Preset& p : v.profiles)
+    if (_stricmp(p.name.c_str(), name.c_str()) == 0) return &p;
+  return nullptr;
+}
+
+void switchProfile(const std::string& name) {
+  const Preset* p = findProfile(name);
+  if (!p || _stricmp(name.c_str(), v.activeProfile.c_str()) == 0) return;
+  snapshotActive();
+  for (const auto& kv : p->values)
+    if (Key* k = find(kv.first.c_str())) k->value = std::min(std::max(kv.second, k->min), k->max);
+  v.activeProfile = p->name;
+  refresh();
+  PX_LOG("profiles: %s (%s)", p->name.c_str(), v.context.c_str());
+}
+
+std::string lower(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+  return s;
+}
+}  // namespace
+
+std::vector<std::string> profileNames() {
+  std::vector<std::string> n;
+  for (const Preset& p : v.profiles) n.push_back(p.name);
+  return n;
+}
+
+bool setProfileMode(const std::string& mode) {
+  if (_stricmp(mode.c_str(), "auto") == 0) {
+    v.profileMode = "Auto";
+    v.context.clear();  // the next zone report picks one
+    return true;
+  }
+  const Preset* p = findProfile(mode);
+  if (!p) return false;
+  v.profileMode = p->name;
+  switchProfile(p->name);
+  return true;
+}
+
+void zoneReport(const std::string& zone, const std::string& instanceType, int raidMembers) {
+  std::string z = lower(zone), kind = lower(instanceType);
+  bool bg = std::find(v.battlegrounds.begin(), v.battlegrounds.end(), z) != v.battlegrounds.end();
+  bool city = std::find(v.cities.begin(), v.cities.end(), z) != v.cities.end();
+  const char* ctx = (kind == "raid" || kind == "pvp" || kind == "arena" || bg || (raidMembers > 0 && val("profiles.raidGroups") != 0))
+                        ? "Raid"
+                        : city ? "City" : "Normal";
+  std::string c = std::string(ctx) + " - " + zone + (kind.empty() || kind == "none" ? "" : " (" + kind + ")") +
+                  (raidMembers > 0 ? ", raid of " + std::to_string(raidMembers) : "");
+  bool changed = c != v.context;
+  v.context = c;
+  if (_stricmp(v.profileMode.c_str(), "Auto") == 0)
+    switchProfile(ctx);
+  else if (v.activeProfile.empty())
+    switchProfile(v.profileMode);
+  (void)changed;
 }
 
 }  // namespace px::cfg

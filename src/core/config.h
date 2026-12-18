@@ -21,7 +21,7 @@ enum class Mode { Spring = 0, Chain = 1 };
 
 // Rule categories: each has cat.<name>.enabled / strength / stiffness / damping / maxOffset keys, and its own
 // Subtle -> Bouncy direction for general.bounce.
-enum Category { Chest, Hair, Ears, Tail, Cloth, Other, kCategories };
+enum Category { Chest, Belly, Hair, Ears, Tail, Cloth, Other, kCategories };
 const char* categoryName(int c);
 int categoryFromName(const std::string& s);  // -1 if unknown
 int guessCategory(const std::string& ruleName);

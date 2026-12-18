@@ -67,9 +67,28 @@ children=1           ; move the bone's children along
 enabled=1
 ```
 
+Male models (same check). Belly and chest rules ship turned off: no male model has a belly bone, so the belly
+rules spring the lower-spine bone alone (children off), which moves the midsection. Beards swing only on dwarf,
+gnome, orc and tauren; the other races' beards are skinned to the jaw or head.
+
+| Race | On by default | Off by default |
+|---|---|---|
+| Human | hair 28-34-39-50-61, flaps 5-12 / 6-13-19 | belly 2 |
+| Dwarf | hair 32-41-46 / 33-42-47, beard 34, flaps 5-14 / 6-15-21 | chest 9,10, belly 2 |
+| Gnome | beard 29, flaps 7-16 / 8-17 | belly 2 |
+| Night elf | hair 30-39-49, ears 27-37 / 28-38, flaps 5-14 / 6-15-21 | belly 2 |
+| High elf | hair 46, ears 47-52 / 50-51, flaps 5-12-25 / 8-16-27 / 6-13 | belly 1 |
+| Orc | hair 31-40-46-52 / 32-41-47-53, beard 33, flaps 5-14 / 6-15-21 | chest 9,10, belly 2 |
+| Undead | flaps 7-16-25 / 8-17-26 | belly 2 |
+| Tauren | tail 7-15-27-47, braids 21-41-49 / 22-42-50, beard 38-48-53-60, ears 34,35, flaps 8-16-28 / 9-17 | belly 2 |
+| Troll | hair 39, ears 36-44 / 38-45, flaps 5-10-20 / 7-12 | chest 15,16, belly 3 |
+| Goblin | hair 34-47-52-63-72, ears 35-48-53 / 39-49-54, flaps 5-14-23 / 8-17-26 | belly 2 |
+
+An existing Physics.ini gets new built-in rules once (`general.rulesVersion`), without touching the rules in it.
+
 ## Categories, presets and the bounce slider
 
-Every jiggle rule has a `category` (chest, hair, ears, tail, cloth, other; guessed from the rule's name when the
+Every jiggle rule has a `category` (chest, belly, hair, ears, tail, cloth, other; guessed from the rule's name when the
 ini doesn't say). Each category has `cat.<name>.enabled`, `.strength`, `.stiffness`, `.damping` and `.maxOffset`
 keys that multiply its rules. `general.bounce` moves everything from Subtle (0) toward Bouncy (1, up to 1.5):
 softer springs, less damping, wider swings, plants that bend further. Presets: Off, Subtle (default), Natural

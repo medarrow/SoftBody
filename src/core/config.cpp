@@ -45,11 +45,12 @@ const Key kBaseKeys[] = {
     {"debug.log", 0, 0, 1, "1 = log every model seen for the first time to Physics.log", 0},
 };
 
-const char* kCatNames[kCategories] = {"chest", "hair", "ears", "tail", "cloth", "other"};
+const char* kCatNames[kCategories] = {"chest", "belly", "hair", "ears", "tail", "cloth", "other"};
 
 // Bouncy / Subtle per category (the Presets tab of the plan): stiffness, damping, maxOffset.
 const float kBouncy[kCategories][3] = {
     {0.62f, 0.40f, 2.0f},   // chest: 4.2 -> 2.6 Hz, 0.2 -> 0.08, 0.045 -> 0.09 yd
+    {0.62f, 0.40f, 2.0f},   // belly: like the chest
     {0.667f, 0.5f, 1.5f},   // hair: 1.8 -> 1.2 Hz, 0.3 -> 0.15, 0.8 -> 1.2 rad
     {0.686f, 0.48f, 1.6f},  // ears: 3.5 -> 2.4 Hz, 0.25 -> 0.12, 0.5 -> 0.8 rad
     {0.7f, 0.5f, 1.5f},     // tail: 2.0 -> 1.4 Hz, 0.3 -> 0.15, 0.8 -> 1.2 rad
@@ -95,6 +96,11 @@ const char* kDefaultMatch =
 const char* kDefaultExclude = "tree,rock,boulder,stump,log,fence,building,wall,house,trunk,root";
 
 std::string g_ini;
+
+// Bumped when built-in rules are added; an ini with an older rulesVersion gets the missing ones appended once.
+//   1 = SoftBody v0 (female rules), 2 = male rules
+constexpr int kRulesVersion = 2;
+int g_iniRulesVersion = 0;
 
 Key* find(const char* name) {
   buildKeys();
@@ -185,6 +191,11 @@ Rule makeRule(const char* name, const char* model, std::vector<int> bones, Mode 
   return r;
 }
 
+Rule off(Rule r) {  // shipped turned off: the user turns it on in the menu
+  r.enabled = false;
+  return r;
+}
+
 std::vector<Rule> defaultRules() {
   std::vector<Rule> r;
   // Turtle's goblin female (156 bones): 13/15 chest (children of the upper spine, in front, left/right),
@@ -224,6 +235,56 @@ std::vector<Rule> defaultRules() {
   r.push_back(makeRule("TaurenFemaleFlaps", "character\\tauren\\female\\", {7, 16, 28, 8, 17, 29}, Mode::Chain, 2.5f, 0.35f, 0.6f));
   r.push_back(makeRule("TrollFemaleChest", "character\\troll\\female\\", {12, 13}, Mode::Spring, 4.2f, 0.2f, 0.05f));
   r.push_back(makeRule("TrollFemaleFlaps", "character\\troll\\female\\", {5, 14, 21, 6, 15, 22}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  // Male models (1.18.1; bones checked against skin weights). Belly and chest ship turned off. No male model has a
+  // belly bone: the belly rules spring the lower-spine bone on its own (children off), which moves the midsection.
+  // Beards only where a bone carries them (dwarf, gnome, orc); other beards are skinned to the jaw or head.
+  auto belly = [](const char* name, const char* model, int bone) {
+    Rule r = makeRule(name, model, {bone}, Mode::Spring, 4.0f, 0.25f, 0.025f);
+    r.children = false;
+    r.enabled = false;
+    return r;
+  };
+  r.push_back(belly("HumanMaleBelly", "character\\human\\male\\", 2));
+  r.push_back(makeRule("HumanMaleHair", "character\\human\\male\\", {28, 34, 39, 50, 61}, Mode::Chain, 1.8f, 0.3f, 0.8f));
+  r.push_back(makeRule("HumanMaleFlaps", "character\\human\\male\\", {5, 12, 6, 13, 19}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(off(makeRule("DwarfMaleChest", "character\\dwarf\\male\\", {9, 10}, Mode::Spring, 4.5f, 0.25f, 0.03f)));
+  r.push_back(belly("DwarfMaleBelly", "character\\dwarf\\male\\", 2));
+  r.push_back(makeRule("DwarfMaleHair", "character\\dwarf\\male\\", {32, 41, 46, 33, 42, 47}, Mode::Chain, 2.0f, 0.3f, 0.7f));
+  r.push_back(makeRule("DwarfMaleBeard", "character\\dwarf\\male\\", {34}, Mode::Chain, 2.2f, 0.35f, 0.35f));
+  r.push_back(makeRule("DwarfMaleFlaps", "character\\dwarf\\male\\", {5, 14, 6, 15, 21}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(belly("GnomeMaleBelly", "character\\gnome\\male\\", 2));
+  r.push_back(makeRule("GnomeMaleBeard", "character\\gnome\\male\\", {29}, Mode::Chain, 2.4f, 0.35f, 0.35f));
+  r.push_back(makeRule("GnomeMaleFlaps", "character\\gnome\\male\\", {7, 16, 8, 17}, Mode::Chain, 3.0f, 0.35f, 0.6f));
+  r.push_back(belly("NightElfMaleBelly", "character\\nightelf\\male\\", 2));
+  r.push_back(makeRule("NightElfMaleHair", "character\\nightelf\\male\\", {30, 39, 49}, Mode::Chain, 1.8f, 0.3f, 0.8f));
+  r.push_back(makeRule("NightElfMaleEars", "character\\nightelf\\male\\", {27, 37, 28, 38}, Mode::Chain, 3.5f, 0.25f, 0.4f));
+  r.push_back(makeRule("NightElfMaleFlaps", "character\\nightelf\\male\\", {5, 14, 6, 15, 21}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(belly("HighElfMaleBelly", "character\\bloodelf\\male\\", 1));
+  r.push_back(makeRule("HighElfMaleHair", "character\\bloodelf\\male\\", {46}, Mode::Chain, 1.8f, 0.3f, 0.8f));
+  r.push_back(makeRule("HighElfMaleEars", "character\\bloodelf\\male\\", {47, 52, 50, 51}, Mode::Chain, 3.5f, 0.25f, 0.4f));
+  r.push_back(makeRule("HighElfMaleFlaps", "character\\bloodelf\\male\\", {5, 12, 25, 8, 16, 27, 6, 13}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(off(makeRule("OrcMaleChest", "character\\orc\\male\\", {9, 10}, Mode::Spring, 4.5f, 0.25f, 0.03f)));
+  r.push_back(belly("OrcMaleBelly", "character\\orc\\male\\", 2));
+  r.push_back(makeRule("OrcMaleHair", "character\\orc\\male\\", {31, 40, 46, 52, 32, 41, 47, 53}, Mode::Chain, 1.8f, 0.3f, 0.8f));
+  r.push_back(makeRule("OrcMaleBeard", "character\\orc\\male\\", {33}, Mode::Chain, 2.4f, 0.35f, 0.3f));
+  r.push_back(makeRule("OrcMaleFlaps", "character\\orc\\male\\", {5, 14, 6, 15, 21}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(belly("UndeadMaleBelly", "character\\scourge\\male\\", 2));
+  r.push_back(makeRule("UndeadMaleFlaps", "character\\scourge\\male\\", {7, 16, 25, 8, 17, 26}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(belly("TaurenMaleBelly", "character\\tauren\\male\\", 2));
+  r.push_back(makeRule("TaurenMaleTail", "character\\tauren\\male\\", {7, 15, 27, 47}, Mode::Chain, 2.0f, 0.3f, 0.8f));
+  r.push_back(makeRule("TaurenMaleBraids", "character\\tauren\\male\\", {21, 41, 49, 22, 42, 50}, Mode::Chain, 2.2f, 0.3f, 0.6f));
+  r.push_back(makeRule("TaurenMaleBeard", "character\\tauren\\male\\", {38, 48, 53, 60}, Mode::Chain, 2.2f, 0.3f, 0.5f));
+  r.push_back(makeRule("TaurenMaleEars", "character\\tauren\\male\\", {34, 35}, Mode::Chain, 3.5f, 0.25f, 0.5f));
+  r.push_back(makeRule("TaurenMaleFlaps", "character\\tauren\\male\\", {8, 16, 28, 9, 17}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(off(makeRule("TrollMaleChest", "character\\troll\\male\\", {15, 16}, Mode::Spring, 4.5f, 0.25f, 0.03f)));
+  r.push_back(belly("TrollMaleBelly", "character\\troll\\male\\", 3));
+  r.push_back(makeRule("TrollMaleHair", "character\\troll\\male\\", {39}, Mode::Chain, 2.2f, 0.3f, 0.5f));
+  r.push_back(makeRule("TrollMaleEars", "character\\troll\\male\\", {36, 44, 38, 45}, Mode::Chain, 3.5f, 0.25f, 0.4f));
+  r.push_back(makeRule("TrollMaleFlaps", "character\\troll\\male\\", {5, 10, 20, 7, 12}, Mode::Chain, 2.5f, 0.35f, 0.6f));
+  r.push_back(belly("GoblinMaleBelly", "character\\goblin\\male\\", 2));
+  r.push_back(makeRule("GoblinMaleHair", "character\\goblin\\male\\", {34, 47, 52, 63, 72}, Mode::Chain, 2.2f, 0.3f, 0.7f));
+  r.push_back(makeRule("GoblinMaleEars", "character\\goblin\\male\\", {35, 48, 53, 39, 49, 54}, Mode::Chain, 3.5f, 0.25f, 0.5f));
+  r.push_back(makeRule("GoblinMaleFlaps", "character\\goblin\\male\\", {5, 14, 23, 8, 17, 26}, Mode::Chain, 2.5f, 0.35f, 0.6f));
   return r;
 }
 
@@ -310,7 +371,8 @@ int guessCategory(const std::string& ruleName) {
       if (n.find(w) != std::string::npos) return true;
     return false;
   };
-  if (has({"chest", "breast", "bust", "belly"})) return Chest;
+  if (has({"belly", "gut", "tummy"})) return Belly;
+  if (has({"chest", "breast", "bust", "pec"})) return Chest;
   if (has({"hair", "braid", "ponytail", "beard", "mane"})) return Hair;  // before tail and ears
   if (has({"ear"})) return Ears;
   if (has({"tail"})) return Tail;
@@ -348,6 +410,7 @@ bool parse(const std::string& path) {
   bool sawRules = false;
   std::vector<Preset> presets;
   bool sawPresets = false;
+  g_iniRulesVersion = 1;
   std::string section;
   Rule* cur = nullptr;
   Preset* curPreset = nullptr;
@@ -394,6 +457,8 @@ bool parse(const std::string& path) {
     std::string full = section + "." + key;
     if (_stricmp(full.c_str(), "general.preset") == 0) {
       v.preset = value;
+    } else if (_stricmp(full.c_str(), "general.rulesVersion") == 0) {
+      g_iniRulesVersion = atoi(value.c_str());
     } else if (_stricmp(full.c_str(), "foliage.match") == 0) {
       v.folMatch = splitList(value);
     } else if (_stricmp(full.c_str(), "foliage.exclude") == 0) {
@@ -405,6 +470,15 @@ bool parse(const std::string& path) {
   fclose(f);
   for (Rule& r : rules)
     if (r.category < 0) r.category = guessCategory(r.name);
+  if (sawRules && g_iniRulesVersion < kRulesVersion) {
+    int added = 0;
+    for (const Rule& d : defaultRules()) {
+      bool have = false;
+      for (const Rule& r : rules) have |= _stricmp(r.name.c_str(), d.name.c_str()) == 0;
+      if (!have) rules.push_back(d), ++added;
+    }
+    PX_LOG("config: rules from an older version - %d new built-in rules added", added);
+  }
   if (sawRules) v.rules = rules;
   if (sawPresets) v.userPresets = presets;
   refresh();
@@ -439,7 +513,10 @@ bool save() {
     if (sec != section) {
       fprintf(f, "\r\n[%s]\r\n", sec.c_str());
       section = sec;
-      if (sec == "general") fprintf(f, "; the last preset picked (Custom after a change)\r\npreset=%s\r\n", v.preset.c_str());
+      if (sec == "general") {
+        fprintf(f, "; the last preset picked (Custom after a change)\r\npreset=%s\r\n", v.preset.c_str());
+        fprintf(f, "; built-in rule set this file has (newer built-in rules are added once)\r\nrulesVersion=%d\r\n", kRulesVersion);
+      }
       if (sec == "cat") fprintf(f, "; per rule category (chest, hair, ears, tail, cloth, other): multipliers on its rules\r\n");
       if (sec == "foliage") {
         fprintf(f, "; model path substrings: models that bend (match) unless they contain an exclude word\r\n");

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 
 #include "common.h"
 
@@ -15,8 +16,10 @@ volatile long generation = 1;
 
 namespace {
 
-Key g_keys[] = {
+const Key kBaseKeys[] = {
     {"general.enabled", 1, 0, 1, "1 = physics on, 0 = everything off", 0},
+    {"general.bounce", 0, 0, 1.5, "0 = Subtle .. 1 = Bouncy (1.4 = Marshmallow): loosens every category and the plants", 0},
+    {"general.maxModels", 60, 1, 200, "most characters that jiggle at once (the nearest ones)", 0},
     {"general.characters", 1, 0, 1, "1 = jiggle rules on character and creature bones", 0},
     {"general.foliage", 1, 0, 1, "1 = bushes, grass and other plants bend away from characters and sway", 0},
     {"general.grass", 1, 0, 1, "1 = ground clutter (grass, small flowers) bends away from characters walking through it", 0},
@@ -41,7 +44,49 @@ Key g_keys[] = {
     {"debug.grassCamRel", 1, 0, 1, "1 = that matrix is relative to the camera", 0},
     {"debug.log", 0, 0, 1, "1 = log every model seen for the first time to Physics.log", 0},
 };
-constexpr int kCount = sizeof(g_keys) / sizeof(g_keys[0]);
+
+const char* kCatNames[kCategories] = {"chest", "hair", "ears", "tail", "cloth", "other"};
+
+// Bouncy / Subtle per category (the Presets tab of the plan): stiffness, damping, maxOffset.
+const float kBouncy[kCategories][3] = {
+    {0.62f, 0.40f, 2.0f},   // chest: 4.2 -> 2.6 Hz, 0.2 -> 0.08, 0.045 -> 0.09 yd
+    {0.667f, 0.5f, 1.5f},   // hair: 1.8 -> 1.2 Hz, 0.3 -> 0.15, 0.8 -> 1.2 rad
+    {0.686f, 0.48f, 1.6f},  // ears: 3.5 -> 2.4 Hz, 0.25 -> 0.12, 0.5 -> 0.8 rad
+    {0.7f, 0.5f, 1.5f},     // tail: 2.0 -> 1.4 Hz, 0.3 -> 0.15, 0.8 -> 1.2 rad
+    {0.72f, 0.571f, 1.5f},  // cloth: 2.5 -> 1.8 Hz, 0.35 -> 0.2, 0.6 -> 0.9 rad
+    {0.7f, 0.5f, 1.5f},     // other
+};
+const float kBouncyBushPush = 1.556f, kBouncyBushDamping = 0.444f;    // 0.9 -> 1.4, 0.18 -> 0.08
+const float kBouncyGrassPush = 1.455f, kBouncyGrassDamping = 0.455f;  // 1.1 -> 1.6, 0.22 -> 0.1
+
+std::deque<std::string> g_names;  // storage for the generated key names
+std::vector<Key> g_keys;
+
+void buildKeys() {
+  if (!g_keys.empty()) return;
+  for (const Key& k : kBaseKeys) {
+    g_keys.push_back(k);
+    if (strcmp(k.name, "general.timeScale") != 0) continue;
+    // the category keys follow [general]
+    for (int c = 0; c < kCategories; ++c) {
+      struct {
+        const char* key;
+        double def, min, max;
+        const char* comment;
+      } const ck[] = {
+          {"enabled", 1, 0, 1, "1 = on"},
+          {"strength", 1, 0, 3, "times every rule's strength (how far the bones move)"},
+          {"stiffness", 1, 0.1, 5, "times every rule's stiffness (higher = faster, tighter)"},
+          {"damping", 1, 0, 3, "times every rule's damping (lower = wobbles longer)"},
+          {"maxOffset", 1, 0, 4, "times every rule's maxOffset (how far bones can go)"},
+      };
+      for (const auto& x : ck) {
+        g_names.push_back(std::string("cat.") + kCatNames[c] + "." + x.key);
+        g_keys.push_back(Key{g_names.back().c_str(), x.def, x.min, x.max, x.comment, x.def});
+      }
+    }
+  }
+}
 
 const char* kDefaultMatch =
     "bush,shrub,fern,grass,plant,flower,reed,weed,kelp,seaweed,crop,wheat,corn,vine,cattail,lily,"
@@ -52,6 +97,7 @@ const char* kDefaultExclude = "tree,rock,boulder,stump,log,fence,building,wall,h
 std::string g_ini;
 
 Key* find(const char* name) {
+  buildKeys();
   for (auto& k : g_keys)
     if (_stricmp(k.name, name) == 0) return &k;
   return nullptr;
@@ -80,11 +126,6 @@ std::vector<std::string> splitList(const std::string& s) {
   return out;
 }
 
-std::string joinList(const std::vector<std::string>& l) {
-  std::string s;
-  for (size_t i = 0; i < l.size(); ++i) s += (i ? "," : "") + l[i];
-  return s;
-}
 
 void refresh() {
   v.enabled = val("general.enabled") != 0;
@@ -111,6 +152,22 @@ void refresh() {
   v.folMaxHeight = val("foliage.maxHeight");
   v.folPlayerOnly = val("foliage.playerOnly") != 0;
   v.debugLog = val("debug.log") != 0;
+  v.bounce = val("general.bounce");
+  v.maxModels = (int)val("general.maxModels");
+  auto toward = [](float ratio) { return std::max(0.02f, 1.0f + (ratio - 1.0f) * (float)v.bounce); };
+  v.folPush *= toward(kBouncyBushPush);
+  v.folDamping *= toward(kBouncyBushDamping);
+  v.grassPush *= toward(kBouncyGrassPush);
+  v.grassDamping *= toward(kBouncyGrassDamping);
+  for (Rule& r : v.rules) {
+    int c = r.category >= 0 && r.category < kCategories ? r.category : Other;
+    std::string p = std::string("cat.") + kCatNames[c] + ".";
+    r.effOn = r.enabled && val((p + "enabled").c_str()) != 0;
+    r.effStiffness = std::max(0.1f, r.stiffness * (float)val((p + "stiffness").c_str()) * toward(kBouncy[c][0]));
+    r.effDamping = std::max(0.0f, r.damping * (float)val((p + "damping").c_str()) * toward(kBouncy[c][1]));
+    r.effMaxOffset = std::max(0.0f, r.maxOffset * (float)val((p + "maxOffset").c_str()) * toward(kBouncy[c][2]));
+    r.effStrength = r.strength * (float)val((p + "strength").c_str());
+  }
   InterlockedIncrement(&generation);
 }
 
@@ -118,6 +175,7 @@ void refresh() {
 Rule makeRule(const char* name, const char* model, std::vector<int> bones, Mode mode, float hz, float zeta, float maxOff) {
   Rule r;
   r.name = name;
+  r.category = guessCategory(name);
   r.models = splitList(model);
   r.bones = std::move(bones);
   r.mode = mode;
@@ -178,12 +236,22 @@ void setRuleKey(Rule& r, const std::string& key, const std::string& value) {
   } else if (k == "bones") {
     r.bones.clear();
     r.keyBones.clear();
+    r.boneWeights.clear();
+    r.keyWeights.clear();
     for (const std::string& t : splitList(value)) {
-      if (t.rfind("key", 0) == 0)
-        r.keyBones.push_back(atoi(t.c_str() + 3 + (t.size() > 3 && (t[3] == ':' || t[3] == '=') ? 1 : 0)));
-      else if (!t.empty() && (isdigit((unsigned char)t[0])))
-        r.bones.push_back(atoi(t.c_str()));
+      // "9", "9:0.5", "key3", "key3:0.5"
+      bool key = t.rfind("key", 0) == 0;
+      std::string rest = key ? t.substr(3) : t;
+      if (key && !rest.empty() && (rest[0] == ':' || rest[0] == '=')) rest = rest.substr(1);
+      if (rest.empty() || !isdigit((unsigned char)rest[0])) continue;
+      size_t c = rest.find(':');
+      float w = c == std::string::npos ? 1.0f : std::max(0.0f, (float)atof(rest.c_str() + c + 1));
+      (key ? r.keyBones : r.bones).push_back(atoi(rest.c_str()));
+      (key ? r.keyWeights : r.boneWeights).push_back(w);
     }
+  } else if (k == "category") {
+    int c = categoryFromName(trim(value));
+    r.category = c >= 0 ? c : Other;
   } else if (k == "mode") {
     r.mode = _stricmp(trim(value).c_str(), "chain") == 0 ? Mode::Chain : Mode::Spring;
   } else if (k == "stiffness") {
@@ -203,21 +271,52 @@ void setRuleKey(Rule& r, const std::string& key, const std::string& value) {
   }
 }
 
-std::string ruleBones(const Rule& r) {
+}  // namespace
+
+std::string joinList(const std::vector<std::string>& l) {
   std::string s;
-  char b[32];
-  for (int i : r.bones) {
-    snprintf(b, sizeof b, "%s%d", s.empty() ? "" : ",", i);
-    s += b;
-  }
-  for (int i : r.keyBones) {
-    snprintf(b, sizeof b, "%skey%d", s.empty() ? "" : ",", i);
-    s += b;
-  }
+  for (size_t i = 0; i < l.size(); ++i) s += (i ? "," : "") + l[i];
   return s;
 }
 
-}  // namespace
+std::string ruleBones(const Rule& r) {
+  std::string s;
+  char b[48];
+  auto add = [&](const char* pre, int i, float w) {
+    if (w == 1.0f)
+      snprintf(b, sizeof b, "%s%s%d", s.empty() ? "" : ",", pre, i);
+    else
+      snprintf(b, sizeof b, "%s%s%d:%g", s.empty() ? "" : ",", pre, i, w);
+    s += b;
+  };
+  for (size_t i = 0; i < r.bones.size(); ++i) add("", r.bones[i], i < r.boneWeights.size() ? r.boneWeights[i] : 1.0f);
+  for (size_t i = 0; i < r.keyBones.size(); ++i) add("key", r.keyBones[i], i < r.keyWeights.size() ? r.keyWeights[i] : 1.0f);
+  return s;
+}
+
+const char* categoryName(int c) { return c >= 0 && c < kCategories ? kCatNames[c] : "other"; }
+
+int categoryFromName(const std::string& s) {
+  for (int c = 0; c < kCategories; ++c)
+    if (_stricmp(s.c_str(), kCatNames[c]) == 0) return c;
+  return -1;
+}
+
+int guessCategory(const std::string& ruleName) {
+  std::string n = ruleName;
+  std::transform(n.begin(), n.end(), n.begin(), ::tolower);
+  auto has = [&](std::initializer_list<const char*> l) {
+    for (const char* w : l)
+      if (n.find(w) != std::string::npos) return true;
+    return false;
+  };
+  if (has({"chest", "breast", "bust", "belly"})) return Chest;
+  if (has({"hair", "braid", "ponytail", "beard", "mane"})) return Hair;  // before tail and ears
+  if (has({"ear"})) return Ears;
+  if (has({"tail"})) return Tail;
+  if (has({"flap", "cloth", "skirt", "cape", "robe", "loin"})) return Cloth;
+  return Other;
+}
 
 std::string normPath(const std::string& s) {
   std::string o = s;
@@ -231,7 +330,9 @@ const std::string& iniPath() {
 }
 
 void resetDefaults() {
+  buildKeys();
   for (auto& k : g_keys) k.value = k.def;
+  v.preset = "Subtle";
   v.folMatch = splitList(kDefaultMatch);
   v.folExclude = splitList(kDefaultExclude);
   v.rules = defaultRules();
@@ -245,8 +346,11 @@ bool parse(const std::string& path) {
   if (!f) return false;
   std::vector<Rule> rules;
   bool sawRules = false;
+  std::vector<Preset> presets;
+  bool sawPresets = false;
   std::string section;
   Rule* cur = nullptr;
+  Preset* curPreset = nullptr;
   char line[2048];
   while (fgets(line, sizeof line, f)) {
     std::string s = trim(line);
@@ -255,14 +359,22 @@ bool parse(const std::string& path) {
       size_t e = s.find(']');
       section = trim(s.substr(1, e == std::string::npos ? std::string::npos : e - 1));
       cur = nullptr;
+      curPreset = nullptr;
       std::string low = section;
       std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+      size_t c = section.find_first_of(":. ");
+      std::string name = c == std::string::npos ? section : trim(section.substr(c + 1));
       if (low.rfind("jiggle", 0) == 0) {
         sawRules = true;
         rules.emplace_back();
         cur = &rules.back();
-        size_t c = section.find_first_of(":. ");
-        cur->name = c == std::string::npos ? section : trim(section.substr(c + 1));
+        cur->name = name;
+        cur->category = -1;  // guessed from the name unless the section says
+      } else if (low.rfind("preset", 0) == 0) {
+        sawPresets = true;
+        presets.emplace_back();
+        curPreset = &presets.back();
+        curPreset->name = name;
       }
       continue;
     }
@@ -275,8 +387,14 @@ bool parse(const std::string& path) {
       setRuleKey(*cur, key, value);
       continue;
     }
+    if (curPreset) {
+      if (find(key.c_str())) curPreset->values.emplace_back(key, atof(value.c_str()));
+      continue;
+    }
     std::string full = section + "." + key;
-    if (_stricmp(full.c_str(), "foliage.match") == 0) {
+    if (_stricmp(full.c_str(), "general.preset") == 0) {
+      v.preset = value;
+    } else if (_stricmp(full.c_str(), "foliage.match") == 0) {
       v.folMatch = splitList(value);
     } else if (_stricmp(full.c_str(), "foliage.exclude") == 0) {
       v.folExclude = splitList(value);
@@ -285,7 +403,10 @@ bool parse(const std::string& path) {
     }
   }
   fclose(f);
+  for (Rule& r : rules)
+    if (r.category < 0) r.category = guessCategory(r.name);
   if (sawRules) v.rules = rules;
+  if (sawPresets) v.userPresets = presets;
   refresh();
   PX_LOG("config: loaded %s (%d jiggle rules)", path.c_str(), (int)v.rules.size());
   return true;
@@ -318,12 +439,16 @@ bool save() {
     if (sec != section) {
       fprintf(f, "\r\n[%s]\r\n", sec.c_str());
       section = sec;
+      if (sec == "general") fprintf(f, "; the last preset picked (Custom after a change)\r\npreset=%s\r\n", v.preset.c_str());
+      if (sec == "cat") fprintf(f, "; per rule category (chest, hair, ears, tail, cloth, other): multipliers on its rules\r\n");
       if (sec == "foliage") {
         fprintf(f, "; model path substrings: models that bend (match) unless they contain an exclude word\r\n");
         fprintf(f, "match=%s\r\nexclude=%s\r\n", joinList(v.folMatch).c_str(), joinList(v.folExclude).c_str());
       }
     }
-    fprintf(f, "; %s (default %g)\r\n%s=%g\r\n", k.comment, k.def, name.substr(dot + 1).c_str(), k.value);
+    if (sec != "cat" || name.rfind("cat.chest.", 0) == 0)  // the category keys: comment once
+      fprintf(f, "; %s (default %g)\r\n", k.comment, k.def);
+    fprintf(f, "%s=%g\r\n", name.substr(dot + 1).c_str(), k.value);
   }
   fprintf(f,
           "\r\n; Jiggle rules: [jiggle:AnyName] sections. model = path substrings (comma separated, * = any);\r\n"
@@ -331,11 +456,17 @@ bool save() {
           "; tails); stiffness Hz, damping 0..1, strength, maxOffset yards (chain: radians), gravity (sag),\r\n"
           "; children 1/0 (move descendants too), enabled 1/0. Physics.Dump(\"humanfemale\") lists a model's bones.\r\n");
   for (const Rule& r : v.rules) {
-    fprintf(f, "\r\n[jiggle:%s]\r\nmodel=%s\r\nbones=%s\r\nmode=%s\r\n", r.name.c_str(), joinList(r.models).c_str(),
-            ruleBones(r).c_str(), r.mode == Mode::Chain ? "chain" : "spring");
+    fprintf(f, "\r\n[jiggle:%s]\r\ncategory=%s\r\nmodel=%s\r\nbones=%s\r\nmode=%s\r\n", r.name.c_str(),
+            categoryName(r.category), joinList(r.models).c_str(), ruleBones(r).c_str(), r.mode == Mode::Chain ? "chain" : "spring");
     fprintf(f, "stiffness=%g\r\ndamping=%g\r\nstrength=%g\r\nmaxOffset=%g\r\ngravity=%g\r\n", r.stiffness, r.damping,
             r.strength, r.maxOffset, r.gravity);
     fprintf(f, "children=%d\r\nenabled=%d\r\n", r.children ? 1 : 0, r.enabled ? 1 : 0);
+  }
+  if (!v.userPresets.empty())
+    fprintf(f, "\r\n; Your presets ([preset:Name], saved by Physics.SavePreset): full key names and values.\r\n");
+  for (const Preset& p : v.userPresets) {
+    fprintf(f, "\r\n[preset:%s]\r\n", p.name.c_str());
+    for (const auto& kv : p.values) fprintf(f, "%s=%g\r\n", kv.first.c_str(), kv.second);
   }
   fclose(f);
   return true;
@@ -352,11 +483,107 @@ bool set(const char* name, double value) {
   Key* k = find(name);
   if (!k) return false;
   k->value = std::min(std::max(value, k->min), k->max);
+  if (_strnicmp(name, "debug.", 6) != 0) v.preset = "Custom";
   refresh();
   return true;
 }
 
-int count() { return kCount; }
+bool setString(const char* name, const char* value) {
+  if (_stricmp(name, "general.preset") == 0) return applyPreset(value);
+  return false;
+}
+
+int count() {
+  buildKeys();
+  return (int)g_keys.size();
+}
 const Key& at(int i) { return g_keys[i]; }
+
+bool setRule(int i, const std::string& key, const std::string& value) {
+  if (i < 0 || i >= (int)v.rules.size()) return false;
+  if (_stricmp(key.c_str(), "name") == 0) {
+    if (trim(value).empty()) return false;
+    v.rules[i].name = trim(value);
+  } else {
+    setRuleKey(v.rules[i], key, value);
+  }
+  v.preset = "Custom";
+  refresh();
+  return true;
+}
+
+// ------------------------------------------------------------------ presets
+namespace {
+std::vector<Preset> builtinPresets() {
+  std::vector<Preset> out;
+  out.push_back(Preset{"Off", {{"general.characters", 0}, {"general.foliage", 0}, {"general.grass", 0}}});
+  const std::pair<const char*, double> levels[] = {{"Subtle", 0}, {"Natural", 0.4}, {"Bouncy", 1}, {"Marshmallow", 1.4}};
+  for (const auto& l : levels) {
+    Preset p{l.first, {{"general.characters", 1}, {"general.foliage", 1}, {"general.grass", 1}, {"general.bounce", l.second}}};
+    for (int c = 0; c < kCategories; ++c)
+      for (const char* m : {"strength", "stiffness", "damping", "maxOffset"})
+        p.values.emplace_back(std::string("cat.") + kCatNames[c] + "." + m, 1.0);
+    out.push_back(p);
+  }
+  return out;
+}
+const std::vector<Preset>& builtins() {
+  static const std::vector<Preset> b = builtinPresets();
+  return b;
+}
+}  // namespace
+
+int builtinPresetCount() { return (int)builtins().size(); }
+
+const Preset* findPreset(const std::string& name) {
+  for (const Preset& p : builtins())
+    if (_stricmp(p.name.c_str(), name.c_str()) == 0) return &p;
+  for (const Preset& p : v.userPresets)
+    if (_stricmp(p.name.c_str(), name.c_str()) == 0) return &p;
+  return nullptr;
+}
+
+std::vector<std::string> presetNames() {
+  std::vector<std::string> n;
+  for (const Preset& p : builtins()) n.push_back(p.name);
+  for (const Preset& p : v.userPresets) n.push_back(p.name);
+  return n;
+}
+
+bool applyPreset(const std::string& name) {
+  const Preset* p = findPreset(name);
+  if (!p) return false;
+  for (const auto& kv : p->values)
+    if (Key* k = find(kv.first.c_str())) k->value = std::min(std::max(kv.second, k->min), k->max);
+  v.preset = p->name;
+  refresh();
+  return true;
+}
+
+bool savePreset(const std::string& name) {
+  std::string n = trim(name);
+  if (n.empty() || n.find_first_of("[]\r\n") != std::string::npos || _stricmp(n.c_str(), "Custom") == 0) return false;
+  for (const Preset& b : builtins())
+    if (_stricmp(b.name.c_str(), n.c_str()) == 0) return false;
+  Preset p{n, {}};
+  for (const Key& k : g_keys)
+    if (_strnicmp(k.name, "debug.", 6) != 0) p.values.emplace_back(k.name, k.value);
+  auto it = std::find_if(v.userPresets.begin(), v.userPresets.end(),
+                         [&](const Preset& x) { return _stricmp(x.name.c_str(), n.c_str()) == 0; });
+  if (it != v.userPresets.end())
+    *it = p;
+  else
+    v.userPresets.push_back(p);
+  v.preset = n;
+  return save();
+}
+
+bool deletePreset(const std::string& name) {
+  auto it = std::find_if(v.userPresets.begin(), v.userPresets.end(),
+                         [&](const Preset& x) { return _stricmp(x.name.c_str(), name.c_str()) == 0; });
+  if (it == v.userPresets.end()) return false;
+  v.userPresets.erase(it);
+  return save();
+}
 
 }  // namespace px::cfg

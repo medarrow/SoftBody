@@ -23,6 +23,7 @@ using models::TypeInfo;
 struct Entry {
   int bone;
   int rule;                   // index into cfg::v.rules, -1 = a poke (default spring)
+  float weight;               // the rule's per-bone weight
   std::vector<int> affected;  // the bone and (if the rule says so) its descendants
 };
 
@@ -54,17 +55,44 @@ struct Poke {
 std::unordered_map<uintptr_t, Type> g_types;
 std::unordered_map<uintptr_t, Inst> g_inst;
 std::vector<Poke> g_pokes;
+
+// general.maxModels: per scene, the distances of last frame's jiggling models give this frame's cutoff.
+struct Cap {
+  uint32_t frame = 0;
+  std::vector<float> cur;
+  float cutoff = 1e9f;
+};
+std::unordered_map<uintptr_t, Cap> g_caps;
+
+bool withinCap(const Ctx& c) {
+  Cap& cap = g_caps[c.scene];
+  if (cap.frame != c.frame) {
+    cap.frame = c.frame;
+    int n = std::max(1, cfg::v.maxModels);
+    if ((int)cap.cur.size() > n) {
+      std::nth_element(cap.cur.begin(), cap.cur.begin() + (n - 1), cap.cur.end());
+      cap.cutoff = cap.cur[n - 1];
+    } else {
+      cap.cutoff = 1e9f;
+    }
+    cap.cur.clear();
+  }
+  float d = len(c.base - c.cam);
+  cap.cur.push_back(d);
+  return d <= cap.cutoff;
+}
 DWORD g_lastPrune = 0;
 
 const float kPokeHz = 3.0f, kPokeZeta = 0.12f, kPokeMax = 0.35f;
 
-void addEntry(Type& st, const TypeInfo& t, int bone, int rule, bool children) {
-  if (bone < 0 || bone >= t.boneCount) return;
+void addEntry(Type& st, const TypeInfo& t, int bone, int rule, bool children, float weight = 1.0f) {
+  if (bone < 0 || bone >= t.boneCount || weight <= 0) return;
   for (const Entry& e : st.entries)
     if (e.bone == bone) return;  // first rule wins
   Entry e;
   e.bone = bone;
   e.rule = rule;
+  e.weight = weight;
   e.affected.push_back(bone);
   if (children)
     for (int i = 0; i < t.boneCount; ++i) {
@@ -81,14 +109,18 @@ void buildType(Type& st, const TypeInfo& t) {
   uintptr_t keys = rd<uintptr_t>(t.hdr + m2::HdrKeyBones);
   for (int r = 0; r < (int)cfg::v.rules.size(); ++r) {
     const cfg::Rule& rule = cfg::v.rules[r];
-    if (!rule.enabled) continue;
+    if (!rule.effOn) continue;
     bool match = false;
     for (const auto& m : rule.models)
       if (models::contains(t.path, m)) match = true;
     if (!match) continue;
-    for (int b : rule.bones) addEntry(st, t, b, r, rule.children);
-    for (int k : rule.keyBones)
-      if (k >= 0 && (uint32_t)k < nKey && nKey < 256 && validPtr(keys)) addEntry(st, t, rd<int16_t>(keys + k * 2), r, rule.children);
+    for (size_t i = 0; i < rule.bones.size(); ++i)
+      addEntry(st, t, rule.bones[i], r, rule.children, i < rule.boneWeights.size() ? rule.boneWeights[i] : 1.0f);
+    for (size_t i = 0; i < rule.keyBones.size(); ++i) {
+      int k = rule.keyBones[i];
+      if (k >= 0 && (uint32_t)k < nKey && nKey < 256 && validPtr(keys))
+        addEntry(st, t, rd<int16_t>(keys + k * 2), r, rule.children, i < rule.keyWeights.size() ? rule.keyWeights[i] : 1.0f);
+    }
   }
   // parents before children, so chains see their parents' swing
   std::sort(st.entries.begin(), st.entries.end(), [](const Entry& a, const Entry& b) { return a.bone < b.bone; });
@@ -109,6 +141,7 @@ void prune() {
     else
       ++it;
   if (g_types.size() > 20000) g_types.clear();
+  if (g_caps.size() > 64) g_caps.clear();
 }
 
 bool wants(uintptr_t shared, TypeInfo& t) {
@@ -155,6 +188,11 @@ void run(Ctx& c) {
   const TypeInfo& t = *c.type;
   Type& st = g_types[c.shared];
   Inst& in = g_inst[c.model];
+  if (!withinCap(c)) {
+    in.p.clear();  // starts over when it is among the nearest again
+    in.lastSeen = GetTickCount();
+    return;
+  }
   if (c.restart || in.gen != st.gen || in.p.size() != st.entries.size()) {
     in.p.assign(st.entries.size(), Particle());
     in.gen = st.gen;
@@ -167,8 +205,8 @@ void run(Ctx& c) {
     const Entry& en = st.entries[e];
     Particle& p = in.p[e];
     const cfg::Rule* r = en.rule >= 0 && en.rule < (int)cfg::v.rules.size() ? &cfg::v.rules[en.rule] : nullptr;
-    float hz = r ? r->stiffness : kPokeHz, zeta = r ? r->damping : kPokeZeta;
-    float maxOff = (r ? r->maxOffset : kPokeMax), strength = r ? r->strength : 1.0f;
+    float hz = r ? r->effStiffness : kPokeHz, zeta = r ? r->effDamping : kPokeZeta;
+    float maxOff = (r ? r->effMaxOffset : kPokeMax), strength = (r ? r->effStrength : 1.0f) * en.weight;
     bool chain = r && r->mode == cfg::Mode::Chain;
     V3 grav{0, 0, r ? -r->gravity : 0.0f};
     ++c.counters[models::JiggleBones];

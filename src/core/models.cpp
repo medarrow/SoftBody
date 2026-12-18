@@ -177,7 +177,7 @@ void process(uintptr_t model) {
   in.lastMs = nowMs;
   in.lastSeen = GetTickCount();
 
-  Ctx c{model, shared, scene, &t, view, invView, cam, base, scale, dt, nowMs, fresh, restart, &sd.prev, sd.haveNearestPrev,
+  Ctx c{model, shared, scene, &t, view, invView, cam, base, scale, dt, nowMs, frame, fresh, restart, &sd.prev, sd.haveNearestPrev,
         sd.nearestPrev, sd.cCount};
   for (size_t i = 0; i < g_handlers.size() && i < 16; ++i)
     if (want[i]) g_handlers[i].run(c);
@@ -442,6 +442,56 @@ int listModels(const std::string& filter, std::string* firstOut) {
   }
   unlock();
   return n;
+}
+
+namespace {
+// Vertex counts per bone (0 for bones that move no vertex). False on a bad pointer.
+bool vertexCountsInner(uintptr_t hdr, int boneCount, int* out) {
+  uint32_t nv = rd<uint32_t>(hdr + m2::HdrVertexCount);
+  uintptr_t verts = rd<uintptr_t>(hdr + m2::HdrVertices);
+  if (!nv || nv >= 200000 || !validPtr(verts)) return false;
+  for (uint32_t v = 0; v < nv; ++v) {
+    uintptr_t vp = verts + (uintptr_t)v * m2::VertexSize;
+    for (int k = 0; k < 4; ++k) {
+      uint8_t w = rd<uint8_t>(vp + m2::VertexWeights + k), bi = rd<uint8_t>(vp + m2::VertexBones + k);
+      if (w && bi < boneCount) ++out[bi];
+    }
+  }
+  return true;
+}
+bool vertexCounts(uintptr_t hdr, int boneCount, int* out) {
+  __try {
+    return vertexCountsInner(hdr, boneCount, out);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+}  // namespace
+
+bool boneList(const std::string& filter, std::string& path, int& count, std::string& list) {
+  std::string f = cfg::normPath(filter);
+  lock();
+  const TypeInfo* t = nullptr;
+  for (auto& kv : g_types)
+    if (kv.second.hdr && (f.empty() || kv.second.path.find(f) != std::string::npos)) {
+      t = &kv.second;
+      break;
+    }
+  bool ok = t != nullptr;
+  if (ok) {
+    path = t->path;
+    count = t->boneCount;
+    std::vector<int> verts(t->boneCount, 0);
+    vertexCounts(t->hdr, t->boneCount, verts.data());
+    list.clear();
+    char b[48];
+    for (int i = 0; i < t->boneCount; ++i) {
+      snprintf(b, sizeof b, "%s%d:%d:%d", i ? "," : "", i, (int)t->parent[i], verts[i]);
+      list += b;
+    }
+  }
+  unlock();
+  return ok;
 }
 
 int countTypes(const std::string& filter) {

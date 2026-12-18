@@ -19,12 +19,22 @@ struct Key {
 
 enum class Mode { Spring = 0, Chain = 1 };
 
+// Rule categories: each has cat.<name>.enabled / strength / stiffness / damping / maxOffset keys, and its own
+// Subtle -> Bouncy direction for general.bounce.
+enum Category { Chest, Hair, Ears, Tail, Cloth, Other, kCategories };
+const char* categoryName(int c);
+int categoryFromName(const std::string& s);  // -1 if unknown
+int guessCategory(const std::string& ruleName);
+
 // One jiggle rule: the bones of every model whose path contains one of `models`.
 struct Rule {
   std::string name;
   std::vector<std::string> models;  // lower case, '\' separators; "*" matches any model
+  int category = Other;
   std::vector<int> bones;           // bone indices
+  std::vector<float> boneWeights;   // per bone: scales its swing (0 = off); "bones=9,10:0.5"
   std::vector<int> keyBones;        // key bone ids (KeyBoneLookup), resolved per model
+  std::vector<float> keyWeights;
   Mode mode = Mode::Spring;
   float stiffness = 6.0f;           // Hz: how fast the bone springs back
   float damping = 0.25f;            // 0..1+: 1 = no overshoot, low = wobbly
@@ -33,6 +43,16 @@ struct Rule {
   float gravity = 0.0f;             // yards/s^2 extra sag pulling down while moving
   bool children = true;             // move the bone's descendants with it
   bool enabled = true;
+  // after the category multipliers and the bounce slider (refreshed by every change)
+  bool effOn = true;
+  float effStiffness = 6, effDamping = 0.25f, effStrength = 1, effMaxOffset = 0.12f;
+};
+
+// A named set of key values. Built-in ones (Off, Subtle, Natural, Bouncy, Marshmallow) set the module switches
+// and the bounce slider; user ones ([preset:Name] in the ini) hold every key but debug.*.
+struct Preset {
+  std::string name;
+  std::vector<std::pair<std::string, double>> values;
 };
 
 struct Values {
@@ -49,6 +69,10 @@ struct Values {
   double folMaxHeight; // yards: only models whose bounding height is under this bend
   bool folPlayerOnly;  // only the player pushes plants (else every character and creature nearby)
   bool debugLog;
+  double bounce;     // 0 = Subtle, 1 = Bouncy (up to 1.5)
+  int maxModels;     // most characters that jiggle at once (the nearest)
+  std::string preset;               // last preset applied, "Custom" after a change
+  std::vector<Preset> userPresets;
   std::vector<std::string> folMatch, folExclude;
   std::vector<Rule> rules;
 };
@@ -61,9 +85,23 @@ bool save();
 void resetDefaults();
 bool get(const char* name, double& out);
 bool set(const char* name, double value);  // clamps; refreshes `v`
+bool setString(const char* name, const char* value);  // non-numeric keys: general.preset (applies it)
 int count();
 const Key& at(int i);
 const std::string& iniPath();
+
+// Rules (index into v.rules). setRule takes the ini's rule keys (model, bones, mode, category, ...).
+bool setRule(int i, const std::string& key, const std::string& value);
+std::string ruleBones(const Rule& r);
+std::string joinList(const std::vector<std::string>& l);
+
+// Presets
+int builtinPresetCount();
+const Preset* findPreset(const std::string& name);  // built-in or user
+std::vector<std::string> presetNames();
+bool applyPreset(const std::string& name);
+bool savePreset(const std::string& name);    // current values as a user preset (saves the ini)
+bool deletePreset(const std::string& name);  // user presets only
 
 // Lower-cases and turns '/' into '\'.
 std::string normPath(const std::string& s);

@@ -7,6 +7,15 @@
 //   Physics.Dump("humanfemale")   -> number of model types whose bones were written to Physics.log
 //   Physics.Models("bush")        -> count, first path (all listed in Physics.log)
 //   Physics.Poke("humanfemale", bone, x, y, z) -> kicks a bone (world yards/s; x north, y west, z up)
+//   Physics.Categories()          -> chest, hair, ears, tail, cloth, other
+//   Physics.Rules()               -> number of jiggle rules
+//   Physics.Rule(i)               -> name, category, mode, enabled, stiffness, damping, strength, maxOffset, gravity,
+//                                    children, models, bones   (the rule's own values, before multipliers)
+//   Physics.SetRule(i or name, key, value) -> true; keys as in the ini (category, model, bones, mode, ...) or name
+//   Physics.Presets()             -> preset names (built-in first)
+//   Physics.Preset([name])        -> applies it (true), or returns the current one ("Custom" after a change)
+//   Physics.SavePreset(name) / Physics.DeletePreset(name) -> true; your presets live in Physics.ini
+//   Physics.Bones("humanfemale")  -> path, boneCount, "bone:parent:vertices,..." (for the bone picker)
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
 // check (0x42A320); the hooks of the DLLs that do the same chain.
@@ -75,9 +84,11 @@ int __fastcall lSet(void* L) {
   bool ok = false;
   if (pGetTop(L) >= 2 && pType(L, 1) == kTString && (pType(L, 2) == kTNumber || pType(L, 2) == kTString)) {
     std::string k = pToString(L, 1);
-    double v = pToNumber(L, 2);
     models::lock();
-    ok = cfg::set(k.c_str(), v);
+    if (pType(L, 2) == kTString && cfg::setString(k.c_str(), pToString(L, 2)))
+      ok = true;
+    else
+      ok = cfg::set(k.c_str(), pToNumber(L, 2));
     models::unlock();
   }
   if (ok)
@@ -177,7 +188,127 @@ int __fastcall lGrassChunks(void* L) {
   return 5;
 }
 
+int __fastcall lCategories(void* L) {
+  for (int c = 0; c < cfg::kCategories; ++c) pPushString(L, cfg::categoryName(c));
+  return cfg::kCategories;
+}
+
+int __fastcall lRules(void* L) {
+  pPushNumber(L, (double)cfg::v.rules.size());
+  return 1;
+}
+
+// A rule by 1-based index or by name (case ignored); -1 if none.
+int ruleArg(void* L, int i) {
+  if (pGetTop(L) >= i && pType(L, i) == kTNumber) {
+    int n = (int)pToNumber(L, i) - 1;
+    return n >= 0 && n < (int)cfg::v.rules.size() ? n : -1;
+  }
+  std::string name = argStr(L, i);
+  for (size_t r = 0; r < cfg::v.rules.size(); ++r)
+    if (_stricmp(cfg::v.rules[r].name.c_str(), name.c_str()) == 0) return (int)r;
+  return -1;
+}
+
+int __fastcall lRule(void* L) {
+  models::lock();
+  int i = ruleArg(L, 1);
+  if (i < 0) {
+    models::unlock();
+    pPushNil(L);
+    return 1;
+  }
+  cfg::Rule r = cfg::v.rules[i];
+  models::unlock();
+  pPushString(L, r.name.c_str());
+  pPushString(L, cfg::categoryName(r.category));
+  pPushString(L, r.mode == cfg::Mode::Chain ? "chain" : "spring");
+  pPushBoolean(L, r.enabled ? 1 : 0);
+  pPushNumber(L, r.stiffness);
+  pPushNumber(L, r.damping);
+  pPushNumber(L, r.strength);
+  pPushNumber(L, r.maxOffset);
+  pPushNumber(L, r.gravity);
+  pPushBoolean(L, r.children ? 1 : 0);
+  pPushString(L, cfg::joinList(r.models).c_str());
+  pPushString(L, cfg::ruleBones(r).c_str());
+  return 12;
+}
+
+int __fastcall lSetRule(void* L) {
+  models::lock();
+  int i = ruleArg(L, 1);
+  bool ok = i >= 0 && cfg::setRule(i, argStr(L, 2), argStr(L, 3));
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+int __fastcall lPresets(void* L) {
+  models::lock();
+  std::vector<std::string> n = cfg::presetNames();
+  models::unlock();
+  for (const std::string& s : n) pPushString(L, s.c_str());
+  return (int)n.size();
+}
+
+int __fastcall lPreset(void* L) {
+  if (pGetTop(L) < 1 || pType(L, 1) != kTString) {
+    pPushString(L, cfg::v.preset.c_str());
+    return 1;
+  }
+  models::lock();
+  bool ok = cfg::applyPreset(argStr(L, 1));
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+int __fastcall lSavePreset(void* L) {
+  models::lock();
+  bool ok = cfg::savePreset(argStr(L, 1));
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+int __fastcall lDeletePreset(void* L) {
+  models::lock();
+  bool ok = cfg::deletePreset(argStr(L, 1));
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+int __fastcall lBones(void* L) {
+  std::string path, list;
+  int n = 0;
+  if (!models::boneList(argStr(L, 1), path, n, list)) {
+    pPushNil(L);
+    return 1;
+  }
+  pPushString(L, path.c_str());
+  pPushNumber(L, n);
+  pPushString(L, list.c_str());
+  return 3;
+}
+
 const LuaReg kFunctions[] = {
+    {"Categories", &lCategories}, {"Rules", &lRules}, {"Rule", &lRule}, {"SetRule", &lSetRule},
+    {"Presets", &lPresets}, {"Preset", &lPreset}, {"SavePreset", &lSavePreset}, {"DeletePreset", &lDeletePreset},
+    {"Bones", &lBones},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},

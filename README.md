@@ -67,9 +67,21 @@ children=1           ; move the bone's children along
 enabled=1
 ```
 
+## Categories, presets and the bounce slider
+
+Every jiggle rule has a `category` (chest, hair, ears, tail, cloth, other; guessed from the rule's name when the
+ini doesn't say). Each category has `cat.<name>.enabled`, `.strength`, `.stiffness`, `.damping` and `.maxOffset`
+keys that multiply its rules. `general.bounce` moves everything from Subtle (0) toward Bouncy (1, up to 1.5):
+softer springs, less damping, wider swings, plants that bend further. Presets: Off, Subtle (default), Natural
+(0.4), Bouncy (1), Marshmallow (1.4), plus your own, saved as `[preset:Name]` sections. A bone in a rule can carry
+a weight: `bones=9,10:0.5` (0 turns it off). `general.maxModels` caps how many characters jiggle at once (the
+nearest).
+
 ## Lua API
 
-The table is `Physics`; `SoftBody` is the same API under the old name.
+The table is `Physics`; `SoftBody` is the same API under the old name. See the top of `src/core/lua_api.cpp`
+for every function; the menu ones are Categories, Rules, Rule, SetRule, Presets, Preset, SavePreset,
+DeletePreset and Bones.
 
 
 | Function | |

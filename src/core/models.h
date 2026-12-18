@@ -52,6 +52,7 @@ struct Ctx {
   float scale;            // model scale
   float dt;               // seconds since this instance's last frame (0 = start over)
   uint32_t nowMs;         // scene time
+  uint32_t frame;          // the scene's frame counter
   bool fresh;             // a new instance, or it moved to another model type or scene: drop old state
   bool restart;           // fresh, or it missed frames (gap over 0.25 s): start springs over
   const std::vector<Pusher>* pushers;  // characters last frame (excluding fakes)
@@ -108,5 +109,8 @@ int listModels(const std::string& filter, std::string* firstOut);
 
 // Number of model types whose path contains `filter`. Under lock().
 int countTypes(const std::string& filter);
+// For the bone picker: the first model type matching `filter`, its bone count, and "bone:parent:vertices" for
+// every bone, comma separated (vertices = how many vertices it moves, over every geoset).
+bool boneList(const std::string& filter, std::string& path, int& count, std::string& list);
 
 }  // namespace px::models

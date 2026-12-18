@@ -12,6 +12,7 @@
 #include "MinHook.h"
 #include "common.h"
 #include "config.h"
+#include "units.h"
 
 namespace px::models {
 
@@ -46,6 +47,8 @@ struct Fake {
 
 std::unordered_map<uintptr_t, TypeInfo> g_types;
 std::unordered_map<uintptr_t, Inst> g_inst;
+std::unordered_map<uintptr_t, DWORD> g_seen;  // every animated model -> last tick (for units::findModelOffset)
+bool g_trackSeen = false;
 std::unordered_map<uintptr_t, SceneData> g_scenes;
 std::vector<Fake> g_fakes;
 std::vector<Pusher> g_fakeList;
@@ -156,6 +159,7 @@ void process(uintptr_t model) {
     memset(sd.cCount, 0, sizeof sd.cCount);
   }
   ++sd.cModels;
+  if (g_trackSeen) g_seen[model] = GetTickCount();
   float camDist = len(base - cam);
   if (camDist > (float)cfg::v.distance) return;
   if (t.character) {
@@ -179,7 +183,7 @@ void process(uintptr_t model) {
   in.lastMs = nowMs;
   in.lastSeen = GetTickCount();
 
-  Ctx c{model, shared, scene, &t, view, invView, cam, base, scale, dt, nowMs, frame, fresh, restart, &sd.prev, sd.haveNearestPrev,
+  Ctx c{model, shared, scene, &t, view, invView, cam, base, scale, dt, nowMs, frame, fresh, units::whoOf(model), restart, &sd.prev, sd.haveNearestPrev,
         sd.nearestPrev, sd.cCount};
   for (size_t i = 0; i < g_handlers.size() && i < 16; ++i)
     if (want[i]) g_handlers[i].run(c);
@@ -290,6 +294,21 @@ bool worldNearest(V3& out) {
   if (!w || !w->haveNearestPrev) return false;
   out = w->nearestPrev;
   return true;
+}
+
+void liveModels(std::unordered_set<uintptr_t>& out) {
+  lock();
+  if (!g_trackSeen) {  // first call: start recording, ask again in a moment
+    g_trackSeen = true;
+    unlock();
+    Sleep(0);
+    return;
+  }
+  DWORD now = GetTickCount();
+  for (auto& kv : g_seen)
+    if (now - kv.second < 1000) out.insert(kv.first);
+  if (g_seen.size() > 5000) g_seen.clear();
+  unlock();
 }
 
 std::string nearestPath() {

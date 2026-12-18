@@ -17,6 +17,8 @@
 //   Physics.SavePreset(name) / Physics.DeletePreset(name) -> true; your presets live in Physics.ini
 //   Physics.Bones("humanfemale")  -> path, boneCount, "bone:parent:vertices,..." (for the bone picker)
 //   Physics.Nearest()             -> model path of the character nearest the camera (usually the player)
+//   Physics.Who()                 -> units seen, models of: you, your group, other players, NPCs
+//   Physics.FindModelOffset()     -> (debug) the unit -> model pointer offset, with a report
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
 // check (0x42A320); the hooks of the DLLs that do the same chain.
@@ -29,6 +31,7 @@
 #include "grass.h"
 #include "models.h"
 #include "softbody.h"
+#include "units.h"
 
 namespace px::lua {
 
@@ -299,6 +302,24 @@ int __fastcall lNearest(void* L) {
   return 1;
 }
 
+// Physics.FindModelOffset() -> best offset, "offset:hits ..." report (debug: finds debug.unitModelOffset)
+int __fastcall lFindModelOffset(void* L) {
+  int best = -1;
+  std::string rep = units::findModelOffset(best);
+  pPushNumber(L, best);
+  pPushString(L, rep.c_str());
+  return 2;
+}
+
+// Physics.Who() -> units seen, models of: you, your group, other players, NPCs
+int __fastcall lWho(void* L) {
+  int c[4];
+  int n = units::counts(c);
+  pPushNumber(L, n);
+  for (int i = 0; i < 4; ++i) pPushNumber(L, c[i]);
+  return 5;
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -315,7 +336,7 @@ int __fastcall lBones(void* L) {
 const LuaReg kFunctions[] = {
     {"Categories", &lCategories}, {"Rules", &lRules}, {"Rule", &lRule}, {"SetRule", &lSetRule},
     {"Presets", &lPresets}, {"Preset", &lPreset}, {"SavePreset", &lSavePreset}, {"DeletePreset", &lDeletePreset},
-    {"Bones", &lBones}, {"Nearest", &lNearest},
+    {"Bones", &lBones}, {"Nearest", &lNearest}, {"FindModelOffset", &lFindModelOffset}, {"Who", &lWho},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},
@@ -352,6 +373,7 @@ void ensureRegistered() {
 void __fastcall hkTick(void* self, void* edx) {
   oTick(self, edx);
   ensureRegistered();
+  units::tick();
 }
 
 }  // namespace

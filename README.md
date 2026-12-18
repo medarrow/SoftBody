@@ -112,6 +112,16 @@ Creatures and Illusion toys (display morphs; the toys' recolors share a model, s
 a chain (wolf, naga, siren, salamander), with bone weights growing toward the tip. `Physics.Nearest()` returns the
 model path of the character nearest the camera, which in third person is the player (for finding a morph's model).
 
+## Who gets physics
+
+`who.self`, `who.group`, `who.players` and `who.npcs` turn jiggle rules on or off for your character (and pet),
+your party and raid (and their pets), other players, and NPCs and creatures. Each category also has
+`cat.<name>.who`: 1 you, 2 your group, 4 other players, 8 NPCs, added up (15 = all). Models that belong to no
+unit (character previews in the UI, for example) always jiggle. A few times a second the DLL walks the visible
+units (ClntObjMgrEnumVisibleObjects 0x468380, ClntObjMgrObjectPtr 0x468460, GetGUIDFromName 0x515970 for the
+party, raid and pet tokens) and reads each unit's CM2Model pointer at CGUnit_C+0xD8 (`debug.unitModelOffset`,
+found with `Physics.FindModelOffset()`). `Physics.Who()` counts the models per class.
+
 ## Categories, presets and the bounce slider
 
 Every jiggle rule has a `category` (chest, belly, hair, ears, tail, cloth, other; guessed from the rule's name when the

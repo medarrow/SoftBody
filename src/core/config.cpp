@@ -25,6 +25,10 @@ const Key kBaseKeys[] = {
     {"general.grass", 1, 0, 1, "1 = ground clutter (grass, small flowers) bends away from characters walking through it", 0},
     {"general.distance", 60, 5, 300, "yards from the camera beyond which nothing is simulated", 0},
     {"general.timeScale", 1, 0, 4, "speed of the simulation (1 = real time)", 0},
+    {"who.self", 1, 0, 1, "1 = jiggle rules on your own character (and your pet)", 0},
+    {"who.group", 1, 0, 1, "1 = on your party and raid members (and their pets)", 0},
+    {"who.players", 1, 0, 1, "1 = on other players", 0},
+    {"who.npcs", 1, 0, 1, "1 = on NPCs and creatures", 0},
     {"foliage.radius", 1.4, 0, 10, "yards: how close a character must be to push a plant", 0},
     {"foliage.push", 0.9, 0, 4, "how far plants bend away from a character (slope at the edge of the radius)", 0},
     {"foliage.stiffness", 2.2, 0.1, 20, "Hz: how fast a plant springs back", 0},
@@ -42,6 +46,7 @@ const Key kBaseKeys[] = {
     {"grass.maxBend", 1.4, 0, 4, "largest slope grass bends to (1 = 45 degrees)", 0},
     {"debug.grassXform", 8, 0, 15, "Gx transform stack holding a grass chunk's (camera-relative) world matrix", 0},
     {"debug.grassCamRel", 1, 0, 1, "1 = that matrix is relative to the camera", 0},
+    {"debug.unitModelOffset", 0xD8, 0, 8192, "CGUnit_C offset of the unit's CM2Model pointer (found with Physics.FindModelOffset); 0 = off", 0},
     {"debug.log", 0, 0, 1, "1 = log every model seen for the first time to Physics.log", 0},
 };
 
@@ -80,6 +85,7 @@ void buildKeys() {
           {"stiffness", 1, 0.1, 5, "times every rule's stiffness (higher = faster, tighter)"},
           {"damping", 1, 0, 3, "times every rule's damping (lower = wobbles longer)"},
           {"maxOffset", 1, 0, 4, "times every rule's maxOffset (how far bones can go)"},
+          {"who", 15, 0, 15, "whose models: 1 you, 2 your group, 4 other players, 8 NPCs; add them up (15 = all)"},
       };
       for (const auto& x : ck) {
         g_names.push_back(std::string("cat.") + kCatNames[c] + "." + x.key);
@@ -160,6 +166,11 @@ void refresh() {
   v.debugLog = val("debug.log") != 0;
   v.bounce = val("general.bounce");
   v.maxModels = (int)val("general.maxModels");
+  v.unitModelOffset = val("debug.unitModelOffset");
+  int who = (val("who.self") != 0 ? 1 : 0) | (val("who.group") != 0 ? 2 : 0) | (val("who.players") != 0 ? 4 : 0) |
+            (val("who.npcs") != 0 ? 8 : 0);
+  for (int c = 0; c < kCategories; ++c)
+    v.whoMask[c] = who & (int)val((std::string("cat.") + kCatNames[c] + ".who").c_str());
   auto toward = [](float ratio) { return std::max(0.02f, 1.0f + (ratio - 1.0f) * (float)v.bounce); };
   v.folPush *= toward(kBouncyBushPush);
   v.folDamping *= toward(kBouncyBushDamping);

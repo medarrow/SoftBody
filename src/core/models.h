@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "mathx.h"
@@ -54,6 +55,7 @@ struct Ctx {
   uint32_t nowMs;         // scene time
   uint32_t frame;          // the scene's frame counter
   bool fresh;             // a new instance, or it moved to another model type or scene: drop old state
+  uint8_t who;            // units::Who of this model (0 = not a unit's)
   bool restart;           // fresh, or it missed frames (gap over 0.25 s): start springs over
   const std::vector<Pusher>* pushers;  // characters last frame (excluding fakes)
   bool haveNearest;       // the character nearest the camera last frame (a guess at the player)
@@ -84,6 +86,7 @@ bool worldView(M44& out);                      // under lock()
 bool worldNearest(V3& out);                    // the character nearest the camera; under lock()
 
 // A virtual character at a world position for `seconds` (testing, or addons that want to stir plants).
+void liveModels(std::unordered_set<uintptr_t>& out);  // models animated in the last second
 std::string nearestPath();  // model path of the character nearest the camera (usually the player)
 void fakePush(V3 pos, float radius, float seconds);
 const std::vector<Pusher>& fakes();            // live fake pushers; under lock()

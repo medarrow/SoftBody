@@ -208,6 +208,10 @@ void run(Ctx& c) {
     float hz = r ? r->effStiffness : kPokeHz, zeta = r ? r->effDamping : kPokeZeta;
     float maxOff = (r ? r->effMaxOffset : kPokeMax), strength = (r ? r->effStrength : 1.0f) * en.weight;
     bool chain = r && r->mode == cfg::Mode::Chain;
+    if (r && c.who && !(cfg::v.whoMask[r->category] & c.who)) {  // not for this unit (who.* / cat.<name>.who)
+      p.init = false;
+      continue;
+    }
     V3 grav{0, 0, r ? -r->gravity : 0.0f};
     ++c.counters[models::JiggleBones];
 

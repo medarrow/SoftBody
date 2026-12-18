@@ -71,6 +71,8 @@ struct Values {
   bool folPlayerOnly;  // only the player pushes plants (else every character and creature nearby)
   bool debugLog;
   double bounce;     // 0 = Subtle, 1 = Bouncy (up to 1.5)
+  double unitModelOffset;          // CGUnit_C offset of the unit's CM2Model* (0 = unknown: everyone jiggles)
+  int whoMask[8];                  // per category: units::Who bits allowed (who.* and cat.<name>.who)
   int maxModels;     // most characters that jiggle at once (the nearest)
   std::string preset;               // last preset applied, "Custom" after a change
   std::vector<Preset> userPresets;

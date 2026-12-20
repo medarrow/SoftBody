@@ -1095,6 +1095,8 @@ M.views = {
   {1, "Wire"}, {2, "Face normals"}, {4, "Vertex normals"}, {8, "Flipped"}, {16, "Borders"}, {32, "Weights"},
 }
 M.viewMask = 1 + 8
+-- Sequence held while paused: 66, as Tmog's previews use (0, Stand, has variations the client swaps between).
+M.pauseSeq = 66
 
 function M.ViewerApply()
   local f = M.viewer
@@ -1119,7 +1121,7 @@ function M.BuildViewer()
   local bg = f:CreateTexture(nil, "BACKGROUND")
   bg:SetAllPoints(f)
   bg:SetTexture(0.12, 0.12, 0.14, 1)
-  local m = CreateFrame("PlayerModel", nil, f)
+  local m = CreateFrame("DressUpModel", nil, f)
   m:SetAllPoints(f)
   f.model = m
   M.viewerZoom = -3
@@ -1168,7 +1170,7 @@ function M.BuildViewer()
   m.animTime = 0
   f.animTime = 0
   m:SetScript("OnUpdateModel", function()
-    if M.viewer.paused then this:SetSequenceTime(0, M.viewer.animTime) end
+    if M.viewer.paused then this:SetSequenceTime(M.pauseSeq, M.viewer.animTime) end
   end)
   local reset = CreateFrame("Button", "PhysicsViewerReset", f, "UIPanelButtonTemplate")
   reset:SetWidth(90)
@@ -1196,7 +1198,9 @@ function M.BuildViewer()
     M.ViewerApply()
   end)
   f:SetScript("OnUpdate", function()
-    if not this.paused then this.animTime = this.animTime + arg1 * 1000 end
+    if this.paused then
+      this.model:SetSequenceTime(M.pauseSeq, this.animTime)
+    end
     if this.drag then
       local x, y = GetCursorPosition()
       local dx, dy = (x - this.cx) / UIParent:GetEffectiveScale(), (y - this.cy) / UIParent:GetEffectiveScale()
@@ -1222,10 +1226,13 @@ end
 
 function M.ViewerPause(on)
   local f = M.viewer
+  f.paused0 = f.paused
   f.paused = on
   f.pauseBtn:SetText(on and "|cffffd040Paused|r" or "Pause")
   if on then
-    f.model:SetSequence(0)
+    -- the time must stay inside the stand animation: past its end the client moves on to the next one
+    if not f.paused0 then f.animTime = 0 end
+    f.model:SetSequence(M.pauseSeq)
   else
     f.model:SetUnit(f.unit or "player")  -- back to its own animation
     M.ViewerApply()

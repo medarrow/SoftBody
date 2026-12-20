@@ -14,6 +14,7 @@ uint8_t whoOf(uintptr_t model);   // under models::lock(); Unknown if the model 
 
 // Debug: scans the visible units for pointers to recently animated models; returns a report and the best offset.
 std::string findModelOffset(int& bestOffset);
-int counts(int out[4]);           // models per class in the map (Self, Group, Player, Npc); returns units seen
+int counts(int out[4]);
+std::string modelPath(const char* unitToken);  // "player", "target", ...: that unit's model file ("" if none)           // models per class in the map (Self, Group, Player, Npc); returns units seen
 
 }  // namespace px::units

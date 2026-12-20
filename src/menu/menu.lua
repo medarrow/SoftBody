@@ -1,0 +1,964 @@
+-- physics.dll config menu. Embedded in the DLL as the MENU_LUA resource; the DLL runs it once per UI load.
+-- /physics (or /softbody) opens it; so does the minimap button.
+-- WoW 1.12 / Lua 5.0: no '#' (table.getn), string.gfind, math.mod; scripts get 'this', 'arg1'.
+if not Physics or PhysicsMenu then return end
+
+local P = Physics
+local M = {controls = {}, lights = {}, n = 0, cat = "hair", filterCat = "all", search = "", boneSource = "target"}
+PhysicsMenu = M
+
+M.CATS = {chest = "Chest", belly = "Belly", hair = "Hair and beards", ears = "Ears", tail = "Tails", cloth = "Cloth",
+          other = "Other"}
+M.CATORDER = {"chest", "belly", "hair", "ears", "tail", "cloth", "other"}
+M.CATHELP = {
+  chest = "Chest jiggle. The male chest rules ship turned off: turn them on under Advanced > Rules.",
+  belly = "Belly jiggle on male models (its rules ship turned off).",
+  hair = "Ponytails, braids, beards and long hair.",
+  ears = "Long ears (elves, gnomes, goblins, trolls) and creature ears.",
+  tail = "Tails: tauren, cats, wolves, raptors and Illusion forms.",
+  cloth = "Cloth that hangs from bones.",
+  other = "Rules that fit no other category: crests, tendrils, wings.",
+}
+M.BUILTIN = {Off = 1, Subtle = 1, Natural = 1, Bouncy = 1, Marshmallow = 1}
+M.backdrop = {bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+              edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border", tile = true, tileSize = 32, edgeSize = 32,
+              insets = {left = 11, right = 12, top = 12, bottom = 11}}
+
+function M.print(msg) DEFAULT_CHAT_FRAME:AddMessage("|cff88ccffPhysics:|r " .. msg) end
+function M.name(kind) M.n = M.n + 1 return "PhysicsMenu" .. kind .. M.n end
+function M.key(k) if type(k) == "function" then return k() end return k end
+
+function M.fmt(x)
+  if not x then return "?" end
+  if math.abs(x - math.floor(x + 0.5)) < 0.0001 then return string.format("%d", math.floor(x + 0.5)) end
+  local s = string.format("%.2f", x)
+  s = string.gsub(s, "0$", "")
+  return s
+end
+
+function M.step(lo, hi)
+  local r = hi - lo
+  if r <= 2 then return 0.01 elseif r <= 10 then return 0.05 elseif r <= 60 then return 0.5 end
+  return 1
+end
+
+function M.trim(s) s = string.gsub(s or "", "^%s+", "") s = string.gsub(s, "%s+$", "") return s end
+
+-- ------------------------------------------------------------------ tooltips
+function M.showTip()
+  GameTooltip:SetOwner(this, "ANCHOR_RIGHT")
+  GameTooltip:SetText(this.tipTitle or "", 1, 1, 1)
+  if this.tipText and this.tipText ~= "" then GameTooltip:AddLine(this.tipText, 1, 0.82, 0, 1) end
+  GameTooltip:Show()
+end
+function M.hideTip() GameTooltip:Hide() end
+function M.tip(f, title, text)
+  f.tipTitle, f.tipText = title, text
+  f:SetScript("OnEnter", M.showTip)
+  f:SetScript("OnLeave", M.hideTip)
+end
+
+-- ------------------------------------------------------------------ controls
+-- Every control has :Refresh(); "lights" (checks, dropdowns, labels) are refreshed after each change, sliders
+-- only on a full refresh (presets, profiles, Defaults, Cancel), so a slider being dragged is left alone.
+function M.add(c, light)
+  table.insert(M.controls, c)
+  if light then table.insert(M.lights, c) end
+  return c
+end
+
+function M.label(parent, x, y, text, font)
+  local l = parent:CreateFontString(nil, "OVERLAY", font or "GameFontNormal")
+  l:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  l:SetJustifyH("LEFT")
+  l:SetText(text or "")
+  return l
+end
+
+-- A text that is recomputed on every refresh.
+function M.liveLabel(parent, x, y, font, fn, width)
+  local l = M.label(parent, x, y, "", font)
+  if width then l:SetWidth(width) end
+  l.Refresh = function(self) self:SetText(fn() or "") end
+  return M.add(l, true)
+end
+
+function M.button(parent, x, y, w, text, onClick, help, point)
+  local b = CreateFrame("Button", M.name("Button"), parent, "UIPanelButtonTemplate")
+  b:SetWidth(w) b:SetHeight(22)
+  b:SetPoint(point or "TOPLEFT", parent, point or "TOPLEFT", x, y)
+  b:SetText(text)
+  b:SetScript("OnClick", onClick)
+  if help then M.tip(b, text, help) end
+  return b
+end
+
+-- key: a key name, or a function returning one. onClick(on) / getter() replace the key.
+function M.check(parent, x, y, label, key, help, onClick, getter)
+  local name = M.name("Check")
+  local c = CreateFrame("CheckButton", name, parent, "UICheckButtonTemplate")
+  c:SetWidth(24) c:SetHeight(24)
+  c:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  getglobal(name .. "Text"):SetText(label)
+  c.key, c.onClick, c.getter, c.help = key, onClick, getter, help
+  M.tip(c, label, help)
+  c:SetScript("OnClick", function()
+    local on = this:GetChecked() and true or false
+    if this.onClick then this.onClick(on) else P.Set(M.key(this.key), on and 1 or 0) end
+    M.Changed()
+  end)
+  c.Refresh = function(self)
+    local on
+    if self.getter then on = self.getter() else on = (P.Get(M.key(self.key)) or 0) ~= 0 end
+    if on then self:SetChecked(1) else self:SetChecked(nil) end
+    if self.key and not self.help then
+      local v, lo, hi, d, h = P.KeyInfo(M.key(self.key))
+      self.tipText = h
+    end
+  end
+  return M.add(c, true)
+end
+
+-- A check for one bit of a who mask (1 you, 2 group, 4 other players, 8 NPCs).
+function M.bitCheck(parent, x, y, label, keyFn, bit, help)
+  local function has(w) return math.mod(math.floor(w / bit), 2) == 1 end
+  return M.check(parent, x, y, label, nil, help, function(on)
+    local k = keyFn()
+    local w = P.Get(k) or 15
+    if on and not has(w) then w = w + bit elseif not on and has(w) then w = w - bit end
+    P.Set(k, w)
+  end, function() return has(P.Get(keyFn()) or 15) end)
+end
+
+-- opts: help, lowText, highText, suffix(v), step, get() -> v, lo, hi, set(v)
+function M.slider(parent, x, y, width, label, key, opts)
+  opts = opts or {}
+  local name = M.name("Slider")
+  local s = CreateFrame("Slider", name, parent, "OptionsSliderTemplate")
+  s:SetWidth(width) s:SetHeight(17)
+  s:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  s.key, s.label, s.opts = key, label, opts
+  s.text, s.low, s.high = getglobal(name .. "Text"), getglobal(name .. "Low"), getglobal(name .. "High")
+  M.tip(s, label, opts.help)
+  s:SetScript("OnValueChanged", function()
+    if this.busy or not this.stepv then return end
+    local v = this.lo + math.floor((arg1 - this.lo) / this.stepv + 0.5) * this.stepv
+    if this.opts.set then this.opts.set(v) else P.Set(M.key(this.key), v) end
+    this:ShowValue(v)
+    M.Changed()
+  end)
+  s.ShowValue = function(self, v)
+    local t = self.label .. ": " .. M.fmt(v)
+    if self.opts.suffix then t = t .. self.opts.suffix(v) end
+    self.text:SetText(t)
+  end
+  s.Refresh = function(self)
+    local v, lo, hi, d, help
+    if self.opts.get then v, lo, hi = self.opts.get() else v, lo, hi, d, help = P.KeyInfo(M.key(self.key)) end
+    if not v then return end
+    self.lo, self.hi = lo, hi
+    self.stepv = self.opts.step or M.step(lo, hi)
+    self.busy = true
+    self:SetMinMaxValues(lo, hi)
+    self:SetValueStep(self.stepv)
+    self:SetValue(v)
+    self.busy = nil
+    self.low:SetText(self.opts.lowText or M.fmt(lo))
+    self.high:SetText(self.opts.highText or M.fmt(hi))
+    self:ShowValue(v)
+    if help and not self.opts.help then self.tipText = help end
+  end
+  return M.add(s)
+end
+
+-- items() -> list of values or {text, value}; current() -> value; pick(value)
+function M.dropdown(parent, x, y, width, label, items, current, pick, help)
+  local name = M.name("Drop")
+  local d = CreateFrame("Frame", name, parent, "UIDropDownMenuTemplate")
+  d:SetPoint("TOPLEFT", parent, "TOPLEFT", x - 16, y - 14)
+  UIDropDownMenu_SetWidth(width, d)
+  if label then
+    local l = d:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    l:SetPoint("BOTTOMLEFT", d, "TOPLEFT", 20, 0)
+    l:SetText(label)
+  end
+  d.items, d.current, d.pick = items, current, pick
+  UIDropDownMenu_Initialize(d, function()
+    local list = d.items()
+    local cur = d.current()
+    for i = 1, table.getn(list) do
+      local it = list[i]
+      local text, value = it, it
+      if type(it) == "table" then text, value = it[1], it[2] end
+      local info = {}
+      info.text = text
+      info.value = value
+      if value == cur then info.checked = 1 end
+      info.func = function()
+        d.pick(value)
+        M.dirty = true
+        M.Refresh()
+      end
+      UIDropDownMenu_AddButton(info)
+    end
+  end)
+  d.Refresh = function(self)
+    local cur = self.current()
+    local text = cur
+    local list = self.items()
+    for i = 1, table.getn(list) do
+      if type(list[i]) == "table" and list[i][2] == cur then text = list[i][1] end
+    end
+    UIDropDownMenu_SetText(text or "", self)
+  end
+  M.tip(getglobal(name .. "Button"), label or "", help)
+  return M.add(d, true)
+end
+
+function M.edit(parent, x, y, w, label, get, set, help)
+  local name = M.name("Edit")
+  local e = CreateFrame("EditBox", name, parent, "InputBoxTemplate")
+  e:SetWidth(w) e:SetHeight(20)
+  e:SetAutoFocus(false)
+  e:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  if label then
+    local l = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    l:SetPoint("RIGHT", e, "LEFT", -10, 0)
+    l:SetText(label)
+  end
+  e.get, e.set = get, set
+  e:SetScript("OnEnterPressed", function()
+    if this.set then this.set(this:GetText()) M.dirty = true M.Refresh() end
+    this:ClearFocus()
+  end)
+  e:SetScript("OnEscapePressed", function() this:ClearFocus() this:Refresh() end)
+  e:SetScript("OnEditFocusGained", function() this.focused = true this:HighlightText() end)
+  e:SetScript("OnEditFocusLost", function() this.focused = nil this:HighlightText(0, 0) end)
+  e.Refresh = function(self) if self.get and not self.focused then self:SetText(self.get() or "") end end
+  M.tip(e, label or "", help)
+  return M.add(e)
+end
+
+-- ------------------------------------------------------------------ refresh, status
+function M.Changed()
+  M.dirty = true
+  for i = 1, table.getn(M.lights) do M.lights[i]:Refresh() end
+  M.UpdateButtons()
+  M.UpdateStatus()
+end
+
+function M.Refresh()
+  if not M.frame then return end
+  for i = 1, table.getn(M.controls) do M.controls[i]:Refresh() end
+  if M.rule then M.editor:Show() else M.editor:Hide() end
+  M.UpdateRuleList()
+  M.RefreshBones()
+  M.UpdateButtons()
+  M.UpdateStatus()
+  M.PlaceMinimap()
+end
+
+function M.UpdateButtons()
+  if not M.delBtn then return end
+  local cur = P.Preset()
+  if not cur or M.BUILTIN[cur] or cur == "Custom" then M.delBtn:Disable() else M.delBtn:Enable() end
+end
+
+function M.UpdateStatus()
+  if not M.status then return end
+  local s = {P.Status()}
+  M.status:SetText(string.format("Jiggling: %d characters, %d bones    Plants bent: %d", s[4] or 0, s[5] or 0,
+    s[6] or 0))
+end
+
+function M.ProfileNow()
+  local mode, active, ctx = P.Profile()
+  local t = "Now: " .. (active or "?")
+  if ctx and ctx ~= "" then t = t .. "   (" .. ctx .. ")" end
+  return t
+end
+
+function M.BounceName(v)
+  local names = {{0, "Subtle"}, {0.4, "Natural"}, {1, "Bouncy"}, {1.4, "Marshmallow"}}
+  for i = 1, table.getn(names) do
+    if math.abs(v - names[i][1]) < 0.051 then return "  (" .. names[i][2] .. ")" end
+  end
+  return ""
+end
+
+function M.PresetItems() return {P.Presets()} end
+function M.ProfileItems()
+  local t = {{"Auto (by zone)", "Auto"}}
+  local names = {P.Profiles()}
+  for i = 1, table.getn(names) do
+    local text = names[i]
+    if text == "Raid" then text = "Raid & Battleground" end
+    table.insert(t, {text, names[i]})
+  end
+  return t
+end
+function M.ProfileMode() local mode = P.Profile() return mode end
+
+-- ------------------------------------------------------------------ presets
+function M.SavePreset(name)
+  name = M.trim(name)
+  if name == "" then return end
+  if M.BUILTIN[name] or name == "Custom" then M.print("\"" .. name .. "\" is a built-in name; pick another.") return end
+  if P.SavePreset(name) then
+    P.Preset(name)
+    M.dirty = true
+    M.print("saved the preset \"" .. name .. "\".")
+  end
+  M.Refresh()
+end
+
+StaticPopupDialogs["PHYSICS_SAVE_PRESET"] = {
+  text = "Save the current physics settings as a preset named:",
+  button1 = ACCEPT, button2 = CANCEL, hasEditBox = 1, maxLetters = 32, timeout = 0, whileDead = 1, hideOnEscape = 1,
+  OnAccept = function() PhysicsMenu.SavePreset(getglobal(this:GetParent():GetName() .. "EditBox"):GetText()) end,
+  EditBoxOnEnterPressed = function()
+    PhysicsMenu.SavePreset(this:GetText())
+    this:GetParent():Hide()
+  end,
+  EditBoxOnEscapePressed = function() this:GetParent():Hide() end,
+  OnShow = function() getglobal(this:GetName() .. "EditBox"):SetFocus() end,
+  OnHide = function() getglobal(this:GetName() .. "EditBox"):SetText("") end,
+}
+StaticPopupDialogs["PHYSICS_DELETE_PRESET"] = {
+  text = "Delete the physics preset \"%s\"?",
+  button1 = YES, button2 = NO, timeout = 0, whileDead = 1, hideOnEscape = 1,
+  OnAccept = function()
+    if PhysicsMenu.pendingDelete then P.DeletePreset(PhysicsMenu.pendingDelete) end
+    PhysicsMenu.dirty = true
+    PhysicsMenu.Refresh()
+  end,
+}
+StaticPopupDialogs["PHYSICS_DEFAULTS"] = {
+  text = "Reset every physics setting, rule and preset to the defaults? (Cancel in the menu still undoes it.)",
+  button1 = YES, button2 = NO, timeout = 0, whileDead = 1, hideOnEscape = 1,
+  OnAccept = function()
+    P.Defaults()
+    PhysicsMenu.dirty = true
+    PhysicsMenu.Refresh()
+  end,
+}
+
+-- ------------------------------------------------------------------ Simple mode
+function M.BuildSimple(p)
+  M.check(p, 10, -14, "Physics on", "general.enabled", "The master switch: jiggle, plants and grass.")
+  M.dropdown(p, 250, -10, 120, "Preset", M.PresetItems, function() return P.Preset() end,
+    function(v) P.Preset(v) end,
+    "Off, Subtle, Natural, Bouncy, Marshmallow, or one you saved. Changing any setting makes it Custom.")
+  M.button(p, 410, -26, 66, "Save as", function() StaticPopup_Show("PHYSICS_SAVE_PRESET") end,
+    "Save the current settings as your own preset.")
+  M.delBtn = M.button(p, 478, -26, 66, "Delete", function()
+    M.pendingDelete = P.Preset()
+    StaticPopup_Show("PHYSICS_DELETE_PRESET", M.pendingDelete)
+  end, "Delete the selected preset (only your own).")
+
+  M.slider(p, 20, -84, 510, "Subtle - Bouncy", "general.bounce", {
+    lowText = "Subtle", highText = "Marshmallow", suffix = M.BounceName,
+    help = "One slider for every body part and the plants: 0 Subtle, 0.4 Natural, 1 Bouncy, 1.4 Marshmallow."})
+
+  M.label(p, 10, -126, "Body parts")
+  for i = 1, table.getn(M.CATORDER) do
+    local c = M.CATORDER[i]
+    local col, row = math.mod(i - 1, 3), math.floor((i - 1) / 3)
+    M.check(p, 14 + col * 180, -144 - row * 26, M.CATS[c], "cat." .. c .. ".enabled", M.CATHELP[c])
+  end
+
+  M.label(p, 10, -236, "World")
+  M.check(p, 14, -254, "Bushes and plants bend", "general.foliage",
+    "Bushes and plants bend away from characters walking through them, and sway in the wind.")
+  M.check(p, 194, -254, "Grass bends", "general.grass", "Ground clutter (grass, small flowers) bends around your feet.")
+
+  M.label(p, 10, -294, "Whose models")
+  M.check(p, 14, -312, "Only my character", nil,
+    "Jiggle only on you (and your pet). Off: also your group, other players and NPCs. Saved in the current performance profile.",
+    function(on)
+      local o = on and 0 or 1
+      P.Set("who.self", 1) P.Set("who.group", o) P.Set("who.players", o) P.Set("who.npcs", o)
+    end,
+    function() return (P.Get("who.group") or 1) == 0 and (P.Get("who.players") or 1) == 0 and (P.Get("who.npcs") or 1) == 0 end)
+  M.dropdown(p, 250, -298, 150, "Performance profile", M.ProfileItems, M.ProfileMode, function(v) P.Profile(v) end,
+    "Auto picks Raid & Battleground in raids, battlegrounds and raid groups, City in the capitals, and Normal elsewhere. Each profile keeps its own who / distance / model cap settings.")
+  M.liveLabel(p, 254, -350, "GameFontHighlightSmall", M.ProfileNow, 290)
+end
+
+-- ------------------------------------------------------------------ Advanced: Body
+function M.BuildBody(p)
+  local function ck(name) return function() return "cat." .. M.cat .. "." .. name end end
+  M.dropdown(p, 10, -10, 140, "Category", function()
+    local t = {}
+    for i = 1, table.getn(M.CATORDER) do table.insert(t, {M.CATS[M.CATORDER[i]], M.CATORDER[i]}) end
+    return t
+  end, function() return M.cat end, function(v) M.cat = v end, "The body part the settings below change.")
+  M.check(p, 200, -26, "On", ck("enabled"), "Turn every rule in this category on or off.")
+  M.label(p, 290, -30, "Multipliers on every rule in the category (1 = the rule's own value).", "GameFontDisableSmall")
+    :SetWidth(250)
+
+  M.slider(p, 20, -84, 240, "Strength", ck("strength"))
+  M.slider(p, 300, -84, 240, "Stiffness", ck("stiffness"))
+  M.slider(p, 20, -134, 240, "Damping", ck("damping"))
+  M.slider(p, 300, -134, 240, "Max offset", ck("maxOffset"))
+
+  M.label(p, 10, -178, "Whose models get this category")
+  local wk = ck("who")
+  M.bitCheck(p, 14, -196, "You", wk, 1, "Your character and your pet.")
+  M.bitCheck(p, 134, -196, "Your group", wk, 2, "Party and raid members, and their pets.")
+  M.bitCheck(p, 274, -196, "Other players", wk, 4, "Players outside your group.")
+  M.bitCheck(p, 414, -196, "NPCs", wk, 8, "NPCs and creatures.")
+
+  M.label(p, 10, -240, "Everything")
+  M.check(p, 14, -258, "Character physics", "general.characters", "Jiggle rules on character and creature bones.")
+  M.slider(p, 20, -306, 510, "Subtle - Bouncy", "general.bounce", {lowText = "Subtle", highText = "Marshmallow",
+    suffix = M.BounceName})
+  M.slider(p, 20, -356, 240, "Simulation speed", "general.timeScale")
+end
+
+-- ------------------------------------------------------------------ Advanced: Rules
+M.ROWS = 15
+function M.RuleData()
+  if not M.rule then return nil end
+  local r = {P.Rule(M.rule)}
+  if not r[1] then return nil end
+  return r
+end
+
+-- Bone tokens of a rule ("9", "9:0.5", "key3") and the set of plain bone numbers in it.
+function M.RuleBones()
+  local r = M.RuleData()
+  local toks, set = {}, {}
+  if not r then return toks, set end
+  for t in string.gfind(r[12] or "", "[^,]+") do
+    t = M.trim(t)
+    table.insert(toks, t)
+    if string.find(t, "^%d") then set[tonumber((string.gsub(t, ":.*", "")))] = t end
+  end
+  return toks, set
+end
+
+function M.ToggleBone(bone, on)
+  if not M.rule then return end
+  local toks, set = M.RuleBones()
+  local out = {}
+  for i = 1, table.getn(toks) do
+    local t = toks[i]
+    local n = string.find(t, "^%d") and tonumber((string.gsub(t, ":.*", "")))
+    if n ~= bone then table.insert(out, t) end
+  end
+  if on then table.insert(out, tostring(bone)) end
+  P.SetRule(M.rule, "bones", table.concat(out, ","))
+  M.dirty = true
+  M.Refresh()
+end
+
+function M.ruleSlider(p, y, label, field, idx, lo, hi, step, help)
+  return M.slider(p, 4, y, 290, label, nil, {step = step, help = help,
+    get = function()
+      local r = M.RuleData()
+      if not r then return nil end
+      local h = hi
+      if type(hi) == "function" then h = hi(r) end
+      return r[idx], lo, h
+    end,
+    set = function(v) if M.rule then P.SetRule(M.rule, field, tostring(v)) end end})
+end
+
+function M.BuildRules(p)
+  local cats = function()
+    local t = {{"All categories", "all"}}
+    for i = 1, table.getn(M.CATORDER) do table.insert(t, {M.CATS[M.CATORDER[i]], M.CATORDER[i]}) end
+    return t
+  end
+  M.dropdown(p, 10, -10, 110, "Show", cats, function() return M.filterCat end, function(v) M.filterCat = v end)
+  local s = CreateFrame("EditBox", "PhysicsMenuRuleSearch", p, "InputBoxTemplate")
+  s:SetWidth(70) s:SetHeight(20) s:SetAutoFocus(false)
+  s:SetPoint("TOPLEFT", p, "TOPLEFT", 150, -26)
+  local sl = p:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  sl:SetPoint("BOTTOMLEFT", s, "TOPLEFT", -4, 2) sl:SetText("Find")
+  s:SetScript("OnTextChanged", function() M.search = string.lower(this:GetText() or "") M.UpdateRuleList() end)
+  s:SetScript("OnEnterPressed", function() this:ClearFocus() end)
+  s:SetScript("OnEscapePressed", function() this:SetText("") this:ClearFocus() end)
+  M.tip(s, "Find", "Show only rules whose name contains this.")
+
+  local sf = CreateFrame("ScrollFrame", "PhysicsMenuRuleScroll", p, "FauxScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -58)
+  sf:SetWidth(200) sf:SetHeight(M.ROWS * 18)
+  sf:SetScript("OnVerticalScroll", function() FauxScrollFrame_OnVerticalScroll(18, M.UpdateRuleList) end)
+  M.ruleScroll = sf
+  M.ruleRows = {}
+  for i = 1, M.ROWS do
+    local row = CreateFrame("Button", "PhysicsMenuRuleRow" .. i, p)
+    row:SetWidth(200) row:SetHeight(18)
+    row:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -58 - (i - 1) * 18)
+    row:SetFrameLevel(sf:GetFrameLevel() + 2)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    local sel = row:CreateTexture(nil, "BACKGROUND")
+    sel:SetAllPoints(row) sel:SetTexture(1, 0.82, 0, 0.2) sel:Hide()
+    row.sel = sel
+    local c = CreateFrame("CheckButton", "PhysicsMenuRuleRow" .. i .. "Check", row, "UICheckButtonTemplate")
+    c:SetWidth(18) c:SetHeight(18)
+    c:SetPoint("LEFT", row, "LEFT", 0, 0)
+    c:SetScript("OnClick", function()
+      local r = this:GetParent().rule
+      if r then P.SetRule(r, "enabled", this:GetChecked() and "1" or "0") M.dirty = true M.Refresh() end
+    end)
+    row.check = c
+    local t = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t:SetPoint("LEFT", c, "RIGHT", 2, 0) t:SetWidth(178) t:SetJustifyH("LEFT")
+    row.text = t
+    row:SetScript("OnClick", function() M.rule = this.rule M.Refresh() end)
+    row:EnableMouseWheel(true)
+    row:SetScript("OnMouseWheel", function()
+      local sb = getglobal("PhysicsMenuRuleScrollScrollBar")
+      sb:SetValue(sb:GetValue() - arg1 * 18 * 3)
+    end)
+    M.ruleRows[i] = row
+  end
+  M.ruleCount = M.label(p, 14, -58 - M.ROWS * 18 - 6, "", "GameFontDisableSmall")
+
+  -- editor for the selected rule
+  local e = CreateFrame("Frame", nil, p)
+  e:SetPoint("TOPLEFT", p, "TOPLEFT", 246, 0)
+  e:SetWidth(310) e:SetHeight(400)
+  M.editor = e
+  M.liveLabel(e, 4, -8, "GameFontHighlightLarge", function() local r = M.RuleData() return r and r[1] or "" end, 300)
+  M.check(e, 0, -30, "On", nil, "Turn this rule on or off.",
+    function(on) if M.rule then P.SetRule(M.rule, "enabled", on and "1" or "0") M.UpdateRuleList() end end,
+    function() local r = M.RuleData() return r and r[4] end)
+  M.check(e, 110, -30, "Children move with it", nil,
+    "On: the bone's child bones move with it (a whole ponytail). Off: only this bone (bellies, sibling tails).",
+    function(on) if M.rule then P.SetRule(M.rule, "children", on and "1" or "0") end end,
+    function() local r = M.RuleData() return r and r[10] end)
+  M.dropdown(e, 4, -66, 110, "Category", function()
+    local t = {}
+    for i = 1, table.getn(M.CATORDER) do table.insert(t, {M.CATS[M.CATORDER[i]], M.CATORDER[i]}) end
+    return t
+  end, function() local r = M.RuleData() return r and r[2] end,
+    function(v) if M.rule then P.SetRule(M.rule, "category", v) end end, "Which category's switches and multipliers apply.")
+  M.dropdown(e, 164, -66, 110, "Mode", function() return {{"Spring (wobble)", "spring"}, {"Chain (swing)", "chain"}} end,
+    function() local r = M.RuleData() return r and r[3] end,
+    function(v) if M.rule then P.SetRule(M.rule, "mode", v) end end,
+    "Spring: the bone wobbles around its rest place (chests, bellies). Chain: it swings from its root (hair, tails, ears).")
+  M.ruleSlider(e, -128, "Stiffness (Hz)", "stiffness", 5, 0.5, 20, 0.1, "How fast the bone springs back.")
+  M.ruleSlider(e, -170, "Damping", "damping", 6, 0, 1.5, 0.01, "1 = no overshoot; lower wobbles longer.")
+  M.ruleSlider(e, -212, "Strength", "strength", 7, 0, 3, 0.05, "How far the bone moves.")
+  M.ruleSlider(e, -254, "Max offset", "maxOffset", 8, 0, function(r) if r[3] == "chain" then return 1.5 end return 0.5 end,
+    0.01, "Spring: the most it can move, in yards. Chain: the largest swing angle, in radians.")
+  M.ruleSlider(e, -296, "Gravity", "gravity", 9, 0, 3, 0.05, "Extra sag pulling down while moving.")
+  M.edit(e, 60, -322, 236, "Models", function() local r = M.RuleData() return r and r[11] end,
+    function(t) if M.rule then P.SetRule(M.rule, "models", t) end end,
+    "Model paths this rule is for (parts of the path, comma separated; * = any). Press Enter to apply.")
+  M.edit(e, 60, -346, 236, "Bones", function() local r = M.RuleData() return r and r[12] end,
+    function(t) if M.rule then P.SetRule(M.rule, "bones", t) end end,
+    "Bone numbers, comma separated; 9:0.5 moves bone 9 half as much, 0 turns it off. Press Enter to apply.")
+  M.button(e, 4, -374, 100, "Bone picker", function() if M.bones:IsShown() then M.bones:Hide() else M.bones:Show() M.RefreshBones() end end,
+    "List the bones of your target (or you): click a name to kick that bone, tick it to add it to this rule.")
+  M.button(e, 110, -374, 70, "Test", M.Test, "Kick this rule's bones on your target (or you) to see them move.")
+end
+
+function M.UpdateRuleList()
+  if not M.ruleRows then return end
+  local list = {}
+  local n = P.Rules() or 0
+  for i = 1, n do
+    local name, cat, mode, en = P.Rule(i)
+    if name and (M.filterCat == "all" or cat == M.filterCat) and
+       (M.search == "" or string.find(string.lower(name), M.search, 1, true)) then
+      table.insert(list, {i, name, cat, en})
+    end
+  end
+  local total = table.getn(list)
+  FauxScrollFrame_Update(M.ruleScroll, total, M.ROWS, 18)
+  local off = FauxScrollFrame_GetOffset(M.ruleScroll)
+  for r = 1, M.ROWS do
+    local row = M.ruleRows[r]
+    local e = list[r + off]
+    if e then
+      row.rule = e[1]
+      local t = e[2]
+      if M.filterCat == "all" then t = t .. " |cff808080" .. e[3] .. "|r" end
+      row.text:SetText(t)
+      if e[4] then row.check:SetChecked(1) else row.check:SetChecked(nil) end
+      if e[1] == M.rule then row.sel:Show() else row.sel:Hide() end
+      row:Show()
+    else
+      row.rule = nil
+      row:Hide()
+    end
+  end
+  M.ruleCount:SetText(total .. " of " .. n .. " rules")
+end
+
+-- The model of the target, or yours.
+function M.TestModel()
+  local src = M.boneSource == "target" and P.UnitModel("target") or nil
+  return src or P.UnitModel("player")
+end
+
+function M.Test()
+  local path = M.TestModel()
+  if not path then M.print("no model to test on.") return end
+  local toks, set = M.RuleBones()
+  local n = 0
+  for b in pairs(set) do
+    P.Poke(path, b, 1.2, 1.2, 1.5)
+    n = n + 1
+  end
+  if n == 0 then M.print("this rule lists no bone numbers to kick.") end
+end
+
+-- ------------------------------------------------------------------ bone picker
+M.BONEROWS = 16
+function M.BuildBones()
+  local b = CreateFrame("Frame", "PhysicsMenuBones", M.frame)
+  b:SetWidth(260) b:SetHeight(500)
+  b:SetPoint("TOPLEFT", M.frame, "TOPRIGHT", -8, -20)
+  b:SetBackdrop(M.backdrop)
+  b:EnableMouse(true)
+  b:Hide()
+  M.bones = b
+  M.label(b, 18, -16, "Bone picker")
+  local close = CreateFrame("Button", "PhysicsMenuBonesClose", b, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", b, "TOPRIGHT", -4, -4)
+  M.button(b, 16, -38, 70, "Target", function() M.boneSource = "target" M.RefreshBones() end, "Show your target's bones.")
+  M.button(b, 90, -38, 50, "Me", function() M.boneSource = "player" M.RefreshBones() end, "Show your own bones.")
+  b.model = M.label(b, 18, -66, "", "GameFontHighlightSmall")
+  b.model:SetWidth(226)
+  b.warn = M.label(b, 18, -80, "", "GameFontRedSmall")
+  b.warn:SetWidth(226)
+
+  local sf = CreateFrame("ScrollFrame", "PhysicsMenuBoneScroll", b, "FauxScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", b, "TOPLEFT", 16, -108)
+  sf:SetWidth(206) sf:SetHeight(M.BONEROWS * 19)
+  sf:SetScript("OnVerticalScroll", function() FauxScrollFrame_OnVerticalScroll(19, M.RefreshBones) end)
+  b.scroll = sf
+  b.rows = {}
+  for i = 1, M.BONEROWS do
+    local row = CreateFrame("Button", "PhysicsMenuBoneRow" .. i, b)
+    row:SetWidth(206) row:SetHeight(19)
+    row:SetPoint("TOPLEFT", b, "TOPLEFT", 16, -108 - (i - 1) * 19)
+    row:SetFrameLevel(sf:GetFrameLevel() + 2)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    local c = CreateFrame("CheckButton", "PhysicsMenuBoneRow" .. i .. "Check", row, "UICheckButtonTemplate")
+    c:SetWidth(18) c:SetHeight(18)
+    c:SetPoint("LEFT", row, "LEFT", 0, 0)
+    c:SetScript("OnClick", function() M.ToggleBone(this:GetParent().bone, this:GetChecked() and true or false) end)
+    M.tip(c, "In this rule", "Tick to add the bone to the selected rule; untick to take it out.")
+    row.check = c
+    local t = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t:SetPoint("LEFT", c, "RIGHT", 2, 0) t:SetWidth(184) t:SetJustifyH("LEFT")
+    row.text = t
+    row:SetScript("OnClick", function()
+      local path = M.bones.path
+      if path and this.bone then P.Poke(path, this.bone, 1.2, 1.2, 1.5) end
+    end)
+    row:EnableMouseWheel(true)
+    row:SetScript("OnMouseWheel", function()
+      local sb = getglobal("PhysicsMenuBoneScrollScrollBar")
+      sb:SetValue(sb:GetValue() - arg1 * 19 * 3)
+    end)
+    b.rows[i] = row
+  end
+  local hint = M.label(b, 18, -108 - M.BONEROWS * 19 - 8,
+    "Click a bone's name to kick it and see what moves. Tick it to add it to the selected rule. The number of vertices a bone moves is on the right.",
+    "GameFontDisableSmall")
+  hint:SetWidth(226)
+end
+
+function M.RefreshBones()
+  local b = M.bones
+  if not b or not b:IsShown() then return end
+  local path = M.TestModel()
+  b.path = path
+  b.list = {}
+  b.warn:SetText("")
+  if not path then
+    b.model:SetText("No model: target a character or creature.")
+  else
+    local short = string.gsub(path, "^.*\\", "")
+    b.model:SetText((M.boneSource == "target" and P.UnitModel("target") and "Target: " or "You: ") .. short)
+    local p, count, list = P.Bones(path)
+    if list then
+      for bone, parent, verts in string.gfind(list, "(%d+):(%-?%d+):(%d+)") do
+        table.insert(b.list, {tonumber(bone), tonumber(parent), tonumber(verts)})
+      end
+    end
+    local r = M.RuleData()
+    if r then
+      local match = false
+      local lp = string.lower(path)
+      for f in string.gfind(r[11] or "", "[^,]+") do
+        f = string.lower(M.trim(f))
+        if f == "*" or string.find(lp, f, 1, true) then match = true end
+      end
+      if not match then b.warn:SetText("Not one of this rule's models, so ticked bones won't move it.") end
+    else
+      b.warn:SetText("Select a rule to tick bones into it.")
+    end
+  end
+  local toks, set = M.RuleBones()
+  local total = table.getn(b.list)
+  FauxScrollFrame_Update(b.scroll, total, M.BONEROWS, 19)
+  local off = FauxScrollFrame_GetOffset(b.scroll)
+  for i = 1, M.BONEROWS do
+    local row = b.rows[i]
+    local e = b.list[i + off]
+    if e then
+      row.bone = e[1]
+      local t = "Bone " .. e[1]
+      if e[2] >= 0 then t = t .. "  |cff808080< " .. e[2] .. "|r" end
+      if e[3] > 0 then t = t .. "  |cffffd100" .. e[3] .. "|r" end
+      row.text:SetText(t)
+      if set[e[1]] then row.check:SetChecked(1) else row.check:SetChecked(nil) end
+      if M.rule then row.check:Enable() else row.check:Disable() end
+      row:Show()
+    else
+      row.bone = nil
+      row:Hide()
+    end
+  end
+end
+
+-- ------------------------------------------------------------------ Advanced: Plants, Grass, Performance
+function M.BuildPlants(p)
+  M.check(p, 10, -10, "Bushes and plants bend", "general.foliage")
+  M.check(p, 250, -10, "Only my character pushes plants", "foliage.playerOnly")
+  M.slider(p, 20, -66, 240, "Reach (yards)", "foliage.radius")
+  M.slider(p, 20, -116, 240, "Push", "foliage.push")
+  M.slider(p, 20, -166, 240, "Stiffness (Hz)", "foliage.stiffness")
+  M.slider(p, 20, -216, 240, "Damping", "foliage.damping")
+  M.slider(p, 20, -266, 240, "Max bend", "foliage.maxBend")
+  M.slider(p, 20, -316, 240, "Max height (yards)", "foliage.maxHeight")
+  M.slider(p, 300, -66, 240, "Wind sway", "foliage.wind")
+  M.slider(p, 300, -116, 240, "Wind speed", "foliage.windSpeed")
+  M.slider(p, 300, -166, 240, "Wind direction", "foliage.windDir")
+end
+
+function M.BuildGrass(p)
+  M.check(p, 10, -10, "Grass bends", "general.grass")
+  M.slider(p, 20, -66, 240, "Reach (yards)", "grass.radius")
+  M.slider(p, 20, -116, 240, "Push", "grass.push")
+  M.slider(p, 20, -166, 240, "Stiffness (Hz)", "grass.stiffness")
+  M.slider(p, 300, -66, 240, "Damping", "grass.damping")
+  M.slider(p, 300, -116, 240, "Max bend", "grass.maxBend")
+end
+
+function M.BuildPerformance(p)
+  M.dropdown(p, 10, -10, 150, "Performance profile", M.ProfileItems, M.ProfileMode, function(v) P.Profile(v) end,
+    "Auto picks Raid & Battleground in raids, battlegrounds and raid groups, City in the capitals, and Normal elsewhere.")
+  M.liveLabel(p, 210, -20, "GameFontHighlightSmall", M.ProfileNow, 340)
+  M.label(p, 210, -36, "The settings on this page are kept per profile: changes go into the profile in use now.",
+    "GameFontDisableSmall"):SetWidth(340)
+  M.label(p, 10, -74, "Whose models jiggle")
+  M.check(p, 14, -92, "You", "who.self")
+  M.check(p, 134, -92, "Your group", "who.group")
+  M.check(p, 274, -92, "Other players", "who.players")
+  M.check(p, 414, -92, "NPCs", "who.npcs")
+  M.liveLabel(p, 18, -120, "GameFontDisableSmall", function()
+    local n, a, b, c, d = P.Who()
+    return string.format("In view now: %d you, %d group, %d other players, %d NPCs", a or 0, b or 0, c or 0, d or 0)
+  end, 520)
+  M.slider(p, 20, -166, 240, "Characters at once", "general.maxModels")
+  M.slider(p, 300, -166, 240, "Distance (yards)", "general.distance")
+  M.check(p, 14, -206, "Only my character pushes plants", "foliage.playerOnly")
+  M.check(p, 14, -232, "A raid group counts as Raid", "profiles.raidGroups")
+  M.label(p, 10, -276, "Menu")
+  M.check(p, 14, -294, "Minimap button", "menu.minimap", "Show the Physics button on the minimap (/physics always works).")
+end
+
+-- ------------------------------------------------------------------ window
+function M.SetMode(adv)
+  M.advanced = adv
+  for k, pg in pairs(M.pages) do pg:Hide() end
+  for i = 1, table.getn(M.tabs) do if adv then M.tabs[i]:Show() else M.tabs[i]:Hide() end end
+  if adv then
+    M.ShowTab(M.tab or "body")
+    M.modeBtn:SetText("Simple")
+  else
+    M.pages.simple:Show()
+    M.modeBtn:SetText("Advanced")
+    M.bones:Hide()
+  end
+end
+
+function M.ShowTab(name)
+  M.tab = name
+  for k, pg in pairs(M.pages) do if k == name then pg:Show() else pg:Hide() end end
+  for i = 1, table.getn(M.tabs) do
+    if M.tabs[i].page == name then M.tabs[i]:LockHighlight() else M.tabs[i]:UnlockHighlight() end
+  end
+  if name ~= "rules" then M.bones:Hide() end
+end
+
+function M.Build()
+  local f = CreateFrame("Frame", "PhysicsMenuFrame", UIParent)
+  M.frame = f
+  f:SetWidth(590) f:SetHeight(520)
+  f:SetPoint("CENTER", UIParent, "CENTER", -120, 40)
+  f:SetBackdrop(M.backdrop)
+  f:SetFrameStrata("HIGH")
+  f:SetToplevel(true)
+  f:EnableMouse(true)
+  f:SetMovable(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function() this:StartMoving() end)
+  f:SetScript("OnDragStop", function() this:StopMovingOrSizing() end)
+  f:Hide()
+  table.insert(UISpecialFrames, "PhysicsMenuFrame")
+
+  local hdr = f:CreateTexture(nil, "ARTWORK")
+  hdr:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+  hdr:SetWidth(300) hdr:SetHeight(64)
+  hdr:SetPoint("TOP", f, "TOP", 0, 12)
+  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOP", hdr, "TOP", 0, -14)
+  title:SetText("Physics " .. (P.Version or ""))
+  local close = CreateFrame("Button", "PhysicsMenuClose", f, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+  M.modeBtn = M.button(f, -40, -14, 90, "Advanced", function()
+    local adv = not M.advanced
+    P.Set("menu.advanced", adv and 1 or 0)
+    M.SetMode(adv)
+  end, "Simple: the main switches. Advanced: every number, every rule and the bone picker.", "TOPRIGHT")
+
+  M.pages = {}
+  local function page(key, top)
+    local p = CreateFrame("Frame", nil, f)
+    p:SetPoint("TOPLEFT", f, "TOPLEFT", 16, top)
+    p:SetWidth(558) p:SetHeight(400)
+    p:Hide()
+    M.pages[key] = p
+    return p
+  end
+  M.tabs = {}
+  local tabs = {{"body", "Body"}, {"rules", "Rules"}, {"plants", "Plants"}, {"grass", "Grass"}, {"perf", "Performance"}}
+  for i = 1, table.getn(tabs) do
+    local key = tabs[i][1]
+    local t = M.button(f, 20 + (i - 1) * 104, -40, 100, tabs[i][2], function() M.ShowTab(key) end)
+    t.page = key
+    M.tabs[i] = t
+  end
+
+  M.BuildSimple(page("simple", -44))
+  M.BuildBody(page("body", -70))
+  M.BuildRules(page("rules", -70))
+  M.BuildPlants(page("plants", -70))
+  M.BuildGrass(page("grass", -70))
+  M.BuildPerformance(page("perf", -70))
+  M.BuildBones()
+
+  M.button(f, 18, 16, 80, "Defaults", function() StaticPopup_Show("PHYSICS_DEFAULTS") end,
+    "Reset every setting, rule and preset to the defaults.", "BOTTOMLEFT")
+  M.saveBtn = M.button(f, -18, 16, 80, "Save", function()
+    P.Save()
+    M.dirty = nil
+    f:Hide()
+  end, "Write the settings to Physics.ini and close.", "BOTTOMRIGHT")
+  M.cancelBtn = M.button(f, -102, 16, 80, "Cancel", function()
+    if M.dirty then P.Restore() end
+    M.dirty = nil
+    f:Hide()
+  end, "Undo every change made since the window opened, and close. (Escape does the same.)", "BOTTOMRIGHT")
+  M.status = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  M.status:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 108, 22)
+
+  f:SetScript("OnShow", function()
+    P.Snapshot()
+    M.dirty = nil
+    M.SetMode((P.Get("menu.advanced") or 0) ~= 0)
+    M.Refresh()
+    PlaySound("igMainMenuOpen")
+  end)
+  f:SetScript("OnHide", function()
+    if M.dirty then
+      P.Restore()
+      M.dirty = nil
+      M.print("closed without saving: changes undone.")
+    end
+    M.bones:Hide()
+    M.PlaceMinimap()
+    PlaySound("igMainMenuClose")
+  end)
+  f:SetScript("OnUpdate", function()
+    M.t = (M.t or 0) + arg1
+    if M.t > 1 then
+      M.t = 0
+      M.UpdateStatus()
+      for i = 1, table.getn(M.lights) do M.lights[i]:Refresh() end  -- the zone may have switched the profile
+    end
+  end)
+end
+
+function M.Toggle()
+  if not M.frame then M.Build() end
+  if M.frame:IsShown() then M.frame:Hide() else M.frame:Show() end
+end
+
+-- ------------------------------------------------------------------ minimap button
+function M.BuildMinimap()
+  local b = CreateFrame("Button", "PhysicsMinimapButton", Minimap)
+  b:SetWidth(31) b:SetHeight(31)
+  b:SetFrameStrata("MEDIUM")
+  b:SetFrameLevel(8)
+  b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+  local icon = b:CreateTexture(nil, "BACKGROUND")
+  icon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+  icon:SetWidth(20) icon:SetHeight(20)
+  icon:SetPoint("TOPLEFT", b, "TOPLEFT", 7, -5)
+  local border = b:CreateTexture(nil, "OVERLAY")
+  border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+  border:SetWidth(53) border:SetHeight(53)
+  border:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+  b:RegisterForClicks("LeftButtonUp")
+  b:RegisterForDrag("LeftButton")
+  b:SetScript("OnClick", function() M.Toggle() end)
+  b:SetScript("OnDragStart", function() this.dragging = true end)
+  b:SetScript("OnDragStop", function()
+    this.dragging = nil
+    if not (M.frame and M.frame:IsShown()) then P.Save() end
+  end)
+  b:SetScript("OnUpdate", function()
+    if not this.dragging or this:GetParent() ~= Minimap then return end
+    local mx, my = Minimap:GetCenter()
+    local cx, cy = GetCursorPosition()
+    local s = Minimap:GetEffectiveScale()
+    local a = math.deg(math.atan2(cy / s - my, cx / s - mx))
+    if a < 0 then a = a + 360 end
+    P.Set("menu.minimapAngle", a)
+    M.PlaceMinimap()
+  end)
+  M.tip(b, "Physics", "Click: open the settings (/physics).\nDrag: move this button.")
+  M.minimap = b
+  M.PlaceMinimap()
+end
+
+function M.PlaceMinimap()
+  local b = M.minimap
+  if not b then return end
+  if (P.Get("menu.minimap") or 1) == 0 then b:Hide() return end
+  b:Show()
+  if b:GetParent() ~= Minimap then return end  -- a minimap button bag addon has taken it: leave it there
+  local a = math.rad(P.Get("menu.minimapAngle") or 200)
+  b:ClearAllPoints()
+  b:SetPoint("CENTER", Minimap, "CENTER", 80 * math.cos(a), 80 * math.sin(a))
+end
+
+-- ------------------------------------------------------------------ slash command
+SLASH_PHYSICS1 = "/physics"
+SLASH_PHYSICS2 = "/softbody"
+SlashCmdList["PHYSICS"] = function(msg)
+  msg = string.lower(M.trim(msg))
+  if msg == "on" or msg == "off" then
+    P.Set("general.enabled", msg == "on" and 1 or 0)
+    P.Save()
+    M.print("turned " .. msg .. ".")
+  elseif msg == "help" then
+    M.print("/physics opens the settings; /physics on or /physics off flips the master switch.")
+  else
+    M.Toggle()
+  end
+end
+
+M.BuildMinimap()

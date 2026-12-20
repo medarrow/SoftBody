@@ -9,7 +9,7 @@
 #include <string>
 
 #ifndef PHYSICS_VERSION
-#define PHYSICS_VERSION "0.2.0"
+#define PHYSICS_VERSION "0.3.0"
 #endif
 
 namespace px {

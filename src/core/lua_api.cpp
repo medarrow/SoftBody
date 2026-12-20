@@ -21,6 +21,10 @@
 //   Physics.FindModelOffset()     -> (debug) the unit -> model pointer offset, with a report
 //   Physics.Profile([name|"Auto"]) -> sets the performance profile, or returns mode, active profile, zone report
 //   Physics.Profiles()            -> Raid, Normal, City
+//   Physics.KeyInfo(key)          -> value, min, max, default, description
+//   Physics.Snapshot() / Physics.Restore() -> the menu's Cancel: puts every value, rule and preset back
+//   Physics.UnitModel("target")   -> that unit's model file
+//   /physics (or /softbody)       -> the config menu (src/menu/menu.lua, embedded as a resource)
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
 // check (0x42A320); the hooks of the DLLs that do the same chain.
@@ -73,6 +77,24 @@ constexpr int kGlobals = -10001;
 constexpr int kTNil = 0, kTNumber = 3, kTString = 4;
 
 void* g_registeredIn = nullptr;
+void* g_menuIn = nullptr;
+
+// The menu's Lua (src/menu/menu.lua), embedded as the MENU_LUA RCDATA resource.
+const std::string& menuScript() {
+  static std::string s;
+  static bool loaded = false;
+  if (loaded) return s;
+  loaded = true;
+  HMODULE self = nullptr;
+  GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                     reinterpret_cast<LPCSTR>(&menuScript), &self);
+  HRSRC r = FindResourceA(self, "MENU_LUA", MAKEINTRESOURCEA(10));  // RT_RCDATA
+  HGLOBAL g = r ? LoadResource(self, r) : nullptr;
+  const char* p = g ? static_cast<const char*>(LockResource(g)) : nullptr;
+  if (p) s.assign(p, SizeofResource(self, r));
+  PX_LOG("lua: menu script %u bytes", (unsigned)s.size());
+  return s;
+}
 
 std::string argStr(void* L, int i) {
   return pGetTop(L) >= i && (pType(L, i) == kTString || pType(L, i) == kTNumber) ? std::string(pToString(L, i)) : std::string();
@@ -356,6 +378,49 @@ int __fastcall lProfiles(void* L) {
   return (int)n.size();
 }
 
+// Physics.KeyInfo(name) -> value, min, max, default, description (for the menu's sliders and tooltips)
+int __fastcall lKeyInfo(void* L) {
+  std::string name = argStr(L, 1);
+  for (int i = 0; i < cfg::count(); ++i) {
+    const cfg::Key& k = cfg::at(i);
+    if (_stricmp(k.name, name.c_str()) != 0) continue;
+    pPushNumber(L, k.value);
+    pPushNumber(L, k.min);
+    pPushNumber(L, k.max);
+    pPushNumber(L, k.def);
+    pPushString(L, k.comment ? k.comment : "");
+    return 5;
+  }
+  pPushNil(L);
+  return 1;
+}
+
+int __fastcall lSnapshot(void* L) {
+  models::lock();
+  cfg::snapshot();
+  models::unlock();
+  pPushBoolean(L, 1);
+  return 1;
+}
+
+int __fastcall lRestore(void* L) {
+  models::lock();
+  bool ok = cfg::restore();
+  models::unlock();
+  pPushBoolean(L, ok ? 1 : 0);
+  return 1;
+}
+
+// Physics.UnitModel("target") -> that unit's model file, or nil
+int __fastcall lUnitModel(void* L) {
+  std::string p = units::modelPath(argStr(L, 1).c_str());
+  if (p.empty())
+    pPushNil(L);
+  else
+    pPushString(L, p.c_str());
+  return 1;
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -373,6 +438,7 @@ const LuaReg kFunctions[] = {
     {"Categories", &lCategories}, {"Rules", &lRules}, {"Rule", &lRule}, {"SetRule", &lSetRule},
     {"Presets", &lPresets}, {"Preset", &lPreset}, {"SavePreset", &lSavePreset}, {"DeletePreset", &lDeletePreset},
     {"Bones", &lBones}, {"Nearest", &lNearest}, {"FindModelOffset", &lFindModelOffset}, {"Who", &lWho}, {"Context", &lContext}, {"Profile", &lProfile}, {"Profiles", &lProfiles},
+    {"KeyInfo", &lKeyInfo}, {"Snapshot", &lSnapshot}, {"Restore", &lRestore}, {"UnitModel", &lUnitModel},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},
@@ -403,6 +469,7 @@ void ensureRegistered() {
   openLib(L, "Physics");
   openLib(L, "SoftBody");  // the SoftBody.dll name, so old macros keep working
   g_registeredIn = L;
+  g_menuIn = nullptr;  // a /reload can reuse the same state address: run the menu again
   PX_LOG("lua: Physics API registered in Lua state %p", L);
 }
 
@@ -410,6 +477,11 @@ void __fastcall hkTick(void* self, void* edx) {
   oTick(self, edx);
   ensureRegistered();
   units::tick();
+  if (g_registeredIn && g_menuIn != g_registeredIn) {  // once per Lua state (a /reload makes a new one)
+    g_menuIn = g_registeredIn;
+    const std::string& m = menuScript();
+    if (!m.empty()) pExecute(m.c_str(), "physics.dll menu");
+  }
   // every 2 s: report the zone so Auto can pick a performance profile
   static DWORD last = 0;
   DWORD now = GetTickCount();

@@ -131,6 +131,28 @@ bool looksLikeModel(uintptr_t m) {
   return _strnicmp(p, "creature\\", 9) == 0 || _strnicmp(p, "character\\", 10) == 0;
 }
 
+const char* pathInner(const char* token) {
+  int off = (int)cfg::v.unitModelOffset;
+  if (off <= 0) return nullptr;
+  uintptr_t o = unitPtr(pGuidFromName(token));
+  if (!validPtr(o)) return nullptr;
+  uintptr_t m = rd<uintptr_t>(o + off);
+  if (!looksLikeModel(m)) return nullptr;
+  return reinterpret_cast<const char*>(rd<uintptr_t>(m + m2::ModelShared) + m2::SharedPath);
+}
+
+bool pathSafe(const char* token, char* out, size_t n) {
+  __try {
+    const char* p = pathInner(token);
+    if (!p) return false;
+    strncpy(out, p, n - 1);
+    out[n - 1] = 0;
+    return true;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
 bool modelAt(uintptr_t addr) {
   __try {
     return looksLikeModel(rd<uintptr_t>(addr));
@@ -138,6 +160,15 @@ bool modelAt(uintptr_t addr) {
     return false;
   }
 }
+
+}  // namespace
+
+std::string modelPath(const char* unitToken) {
+  char b[260] = {0};
+  return pathSafe(unitToken, b, sizeof b) ? std::string(b) : std::string();
+}
+
+namespace {
 
 void structInner(std::map<int, int>& hits, int& units) {
   for (uint64_t g : visibleGuids()) {

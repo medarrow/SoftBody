@@ -95,6 +95,10 @@ void resetDefaults();
 bool get(const char* name, double& out);
 bool set(const char* name, double value);  // clamps; refreshes `v`
 bool setString(const char* name, const char* value);  // non-numeric keys: general.preset, general.profile
+// Cancel in the menu: snapshot() when the window opens, restore() puts every value, rule and preset back.
+void snapshot();
+bool restore();
+
 int count();
 const Key& at(int i);
 const std::string& iniPath();

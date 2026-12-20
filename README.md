@@ -112,6 +112,25 @@ Creatures and Illusion toys (display morphs; the toys' recolors share a model, s
 a chain (wolf, naga, siren, salamander), with bone weights growing toward the tip. `Physics.Nearest()` returns the
 model path of the character nearest the camera, which in third person is the player (for finding a morph's model).
 
+## Config menu
+
+`/physics` (or `/softbody`, or the minimap button) opens the settings window. Its Lua lives inside the DLL
+(`src/menu/menu.lua`, built in as the `MENU_LUA` resource) and runs every time the UI loads, so there is no addon
+folder to install. Changes apply at once; **Save** writes `Physics.ini`, while **Cancel** or Escape undoes every
+change made since the window opened.
+
+- **Simple**: master switch, preset (with Save as and Delete), the Subtle - Bouncy slider, a switch for each body
+  part, plants and grass, "only my character", and the performance profile.
+- **Advanced**:
+  - **Body**: each category's multipliers and whose models it applies to.
+  - **Rules**: every jiggle rule, with search, on/off, category, mode, sliders, models and bones.
+  - **Bone picker**: lists the bones of your target (or you); click a bone to kick it, tick it to add it to the rule.
+    **Test** kicks the rule's bones.
+  - **Plants**, **Grass** and **Performance** tabs.
+
+Every control's tooltip is the setting's description from the DLL. `/physics on` and `/physics off` flip the master
+switch.
+
 ## Who gets physics
 
 `who.self`, `who.group`, `who.players` and `who.npcs` turn jiggle rules on or off for your character (and pet),

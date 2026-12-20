@@ -45,6 +45,9 @@ const Key kBaseKeys[] = {
     {"grass.stiffness", 1.6, 0.1, 20, "Hz: how fast grass springs back", 0},
     {"grass.damping", 0.22, 0, 2, "0..1+: low = grass wobbles after being pushed, 1 = no wobble", 0},
     {"grass.maxBend", 1.4, 0, 4, "largest slope grass bends to (1 = 45 degrees)", 0},
+    {"menu.minimap", 1, 0, 1, "1 = show the Physics button on the minimap", 0},
+    {"menu.minimapAngle", 200, 0, 360, "where the minimap button sits (degrees)", 0},
+    {"menu.advanced", 0, 0, 1, "1 = the menu opens in Advanced mode", 0},
     {"debug.grassXform", 8, 0, 15, "Gx transform stack holding a grass chunk's (camera-relative) world matrix", 0},
     {"debug.grassCamRel", 1, 0, 1, "1 = that matrix is relative to the camera", 0},
     {"debug.unitModelOffset", 0xD8, 0, 8192, "CGUnit_C offset of the unit's CM2Model pointer (found with Physics.FindModelOffset); 0 = off", 0},
@@ -689,7 +692,7 @@ bool set(const char* name, double value) {
   Key* k = find(name);
   if (!k) return false;
   k->value = std::min(std::max(value, k->min), k->max);
-  if (_strnicmp(name, "debug.", 6) != 0) v.preset = "Custom";
+  if (_strnicmp(name, "debug.", 6) != 0 && _strnicmp(name, "menu.", 5) != 0) v.preset = "Custom";
   refresh();
   return true;
 }
@@ -698,6 +701,27 @@ bool setString(const char* name, const char* value) {
   if (_stricmp(name, "general.preset") == 0) return applyPreset(value);
   if (_stricmp(name, "general.profile") == 0) return setProfileMode(value);
   return false;
+}
+
+namespace {
+Values g_snapV;
+std::vector<double> g_snapKeys;
+bool g_haveSnap = false;
+}  // namespace
+
+void snapshot() {
+  g_snapV = v;
+  g_snapKeys.clear();
+  for (const Key& k : g_keys) g_snapKeys.push_back(k.value);
+  g_haveSnap = true;
+}
+
+bool restore() {
+  if (!g_haveSnap || g_snapKeys.size() != g_keys.size()) return false;
+  v = g_snapV;
+  for (size_t i = 0; i < g_keys.size(); ++i) g_keys[i].value = g_snapKeys[i];
+  refresh();
+  return true;
 }
 
 int count() {
@@ -774,7 +798,7 @@ bool savePreset(const std::string& name) {
     if (_stricmp(b.name.c_str(), n.c_str()) == 0) return false;
   Preset p{n, {}};
   for (const Key& k : g_keys)
-    if (_strnicmp(k.name, "debug.", 6) != 0) p.values.emplace_back(k.name, k.value);
+    if (_strnicmp(k.name, "debug.", 6) != 0 && _strnicmp(k.name, "menu.", 5) != 0) p.values.emplace_back(k.name, k.value);
   auto it = std::find_if(v.userPresets.begin(), v.userPresets.end(),
                          [&](const Preset& x) { return _stricmp(x.name.c_str(), n.c_str()) == 0; });
   if (it != v.userPresets.end())

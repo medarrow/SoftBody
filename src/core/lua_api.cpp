@@ -49,6 +49,11 @@
 #include "units.h"
 #include "detail.h"
 
+namespace px::probe {
+std::string start(int seconds);  // probe.cpp
+std::string water(float amp);
+}
+
 namespace px::lua {
 
 namespace {
@@ -605,6 +610,19 @@ int __fastcall lDebugView(void* L) {
   return 1;
 }
 
+// Physics.Probe(seconds): research probe for liquid rendering (probe.cpp); report in Physics.log
+int __fastcall lProbe(void* L) {
+  pPushString(L, probe::start(pGetTop(L) >= 1 ? (int)pToNumber(L, 1) : 3).c_str());
+  return 1;
+}
+
+// Physics.WaterTest(amp): T36 research: list the liquid chunks near you; amp != 0 raises the water around you by amp
+// yards (0 puts it back)
+int __fastcall lWaterTest(void* L) {
+  pPushString(L, probe::water(pGetTop(L) >= 1 ? (float)pToNumber(L, 1) : 0.0f).c_str());
+  return 1;
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -626,7 +644,7 @@ const LuaReg kFunctions[] = {
     {"Scales", &lScales}, {"Scale", &lScale}, {"SetScale", &lSetScale}, {"AddScale", &lAddScale},
     {"DeleteScale", &lDeleteScale}, {"BoneSize", &lBoneSize}, {"MeshInfo", &lMeshInfo}, {"MeshRebuild", &lMeshRebuild},
     {"Details", &lDetails}, {"Detail", &lDetail}, {"SetDetail", &lSetDetail}, {"AddDetail", &lAddDetail},
-    {"DeleteDetail", &lDeleteDetail}, {"DetailInfo", &lDetailInfo}, {"DebugView", &lDebugView},
+    {"DeleteDetail", &lDeleteDetail}, {"DetailInfo", &lDetailInfo}, {"DebugView", &lDebugView}, {"Probe", &lProbe}, {"WaterTest", &lWaterTest},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},

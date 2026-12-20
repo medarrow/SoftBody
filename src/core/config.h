@@ -56,6 +56,20 @@ struct Preset {
   std::vector<std::pair<std::string, double>> values;
 };
 
+// One size rule ([scale:Name] in the ini): makes bones of matching models bigger or smaller (only on screen).
+struct Scale3 {
+  float x = 1, y = 1, z = 1;  // along the bone's forward / side / up axes
+};
+struct ScaleRule {
+  std::string name;
+  std::vector<std::string> models;  // as Rule::models
+  int category = Other;
+  std::vector<int> bones;
+  std::vector<Scale3> factors;      // per bone, 0.5..2; "bones=9:1.2,10:1.1x1x0.9"
+  bool children = true;             // scale the bone's descendants with it (a whole tail)
+  bool enabled = true;
+};
+
 struct Values {
   bool enabled;
   bool characters;   // jiggle rules
@@ -84,6 +98,8 @@ struct Values {
   std::vector<Preset> userPresets;
   std::vector<std::string> folMatch, folExclude;
   std::vector<Rule> rules;
+  std::vector<ScaleRule> scales;    // [scale:*] sections
+  bool sizes = true;                // general.sizes
 };
 
 extern Values v;
@@ -106,6 +122,15 @@ const std::string& iniPath();
 // Rules (index into v.rules). setRule takes the ini's rule keys (model, bones, mode, category, ...).
 bool setRule(int i, const std::string& key, const std::string& value);
 std::string ruleBones(const Rule& r);
+
+// Size rules
+std::string scaleBones(const ScaleRule& r);                              // "9:1.2,10:1.1x1x0.9"
+bool setScale(int i, const std::string& key, const std::string& value);  // keys as in the ini, or name
+int addScale(const std::string& name, const std::string& models);        // returns its index
+bool deleteScale(int i);
+// Bone picker helper: the size of `bone` in the model whose path is `path`, from the rule named
+// "Sizes <file>" (created when needed, for the model's folder). factor < 0 only reads it; 1 removes the bone.
+float boneSize(const std::string& path, int bone, float factor);
 std::string joinList(const std::vector<std::string>& l);
 
 // Presets

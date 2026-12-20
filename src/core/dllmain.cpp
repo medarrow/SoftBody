@@ -12,6 +12,7 @@
 #include "foliage.h"
 #include "grass.h"
 #include "models.h"
+#include "sizes.h"
 #include "softbody.h"
 
 namespace px::lua {
@@ -52,6 +53,7 @@ void start() {
     PX_LOG("startup: MinHook failed to start");
     return;
   }
+  px::sizes::registerModule();  // before the soft body module: it swings the resized bones
   px::softbody::registerModule();
   px::foliage::registerModule();
   px::models::installHooks();

@@ -23,6 +23,7 @@ const Key kBaseKeys[] = {
     {"general.characters", 1, 0, 1, "1 = jiggle rules on character and creature bones", 0},
     {"general.foliage", 1, 0, 1, "1 = bushes, grass and other plants bend away from characters and sway", 0},
     {"general.grass", 1, 0, 1, "1 = ground clutter (grass, small flowers) bends away from characters walking through it", 0},
+    {"general.sizes", 1, 0, 1, "1 = [scale:*] size rules make bones bigger or smaller (only on your screen)", 0},
     {"general.distance", 60, 5, 300, "yards from the camera beyond which nothing is simulated", 0},
     {"general.timeScale", 1, 0, 4, "speed of the simulation (1 = real time)", 0},
     {"who.self", 1, 0, 1, "1 = jiggle rules on your own character (and your pet)", 0},
@@ -188,6 +189,7 @@ void refresh() {
   v.debugLog = val("debug.log") != 0;
   v.bounce = val("general.bounce");
   v.maxModels = (int)val("general.maxModels");
+  v.sizes = val("general.sizes") != 0;
   v.unitModelOffset = val("debug.unitModelOffset");
   int who = (val("who.self") != 0 ? 1 : 0) | (val("who.group") != 0 ? 2 : 0) | (val("who.players") != 0 ? 4 : 0) |
             (val("who.npcs") != 0 ? 8 : 0);
@@ -375,6 +377,43 @@ std::vector<Rule> defaultRules() {
   return r;
 }
 
+float clampSize(float f) { return std::min(2.0f, std::max(0.5f, f)); }
+
+void setScaleKey(ScaleRule& r, const std::string& key, const std::string& value) {
+  std::string k = key;
+  std::transform(k.begin(), k.end(), k.begin(), ::tolower);
+  if (k == "model" || k == "models") {
+    r.models = splitList(value);
+  } else if (k == "bones") {
+    r.bones.clear();
+    r.factors.clear();
+    for (const std::string& t : splitList(value)) {
+      if (t.empty() || !isdigit((unsigned char)t[0])) continue;
+      Scale3 f;
+      size_t c = t.find(':');
+      if (c != std::string::npos) {
+        float a = 1, b = 1, d = 1;
+        int n = sscanf(t.c_str() + c + 1, "%fx%fx%f", &a, &b, &d);
+        if (n == 1) b = d = a;
+        if (n == 2) d = 1;
+        f.x = clampSize(a), f.y = clampSize(b), f.z = clampSize(d);
+      }
+      int bone = atoi(t.c_str());
+      bool dup = false;
+      for (size_t i = 0; i < r.bones.size(); ++i)
+        if (r.bones[i] == bone) r.factors[i] = f, dup = true;
+      if (!dup) r.bones.push_back(bone), r.factors.push_back(f);
+    }
+  } else if (k == "category") {
+    int c = categoryFromName(trim(value));
+    r.category = c >= 0 ? c : Other;
+  } else if (k == "children") {
+    r.children = atof(value.c_str()) != 0;
+  } else if (k == "enabled") {
+    r.enabled = atof(value.c_str()) != 0;
+  }
+}
+
 void setRuleKey(Rule& r, const std::string& key, const std::string& value) {
   std::string k = key;
   std::transform(k.begin(), k.end(), k.begin(), ::tolower);
@@ -427,6 +466,93 @@ std::string joinList(const std::vector<std::string>& l) {
   std::string s;
   for (size_t i = 0; i < l.size(); ++i) s += (i ? "," : "") + l[i];
   return s;
+}
+
+std::string scaleBones(const ScaleRule& r) {
+  std::string s;
+  char b[64];
+  for (size_t i = 0; i < r.bones.size(); ++i) {
+    const Scale3& f = r.factors[i];
+    if (f.x == f.y && f.y == f.z)
+      snprintf(b, sizeof b, "%s%d:%g", i ? "," : "", r.bones[i], f.x);
+    else
+      snprintf(b, sizeof b, "%s%d:%gx%gx%g", i ? "," : "", r.bones[i], f.x, f.y, f.z);
+    s += b;
+  }
+  return s;
+}
+
+bool setScale(int i, const std::string& key, const std::string& value) {
+  if (i < 0 || i >= (int)v.scales.size()) return false;
+  if (_stricmp(key.c_str(), "name") == 0) {
+    if (trim(value).empty()) return false;
+    v.scales[i].name = trim(value);
+  } else {
+    setScaleKey(v.scales[i], key, value);
+  }
+  refresh();
+  return true;
+}
+
+int addScale(const std::string& name, const std::string& models) {
+  ScaleRule r;
+  r.name = trim(name).empty() ? "Sizes" : trim(name);
+  r.models = splitList(models);
+  r.category = guessCategory(r.name);
+  v.scales.push_back(r);
+  refresh();
+  return (int)v.scales.size() - 1;
+}
+
+bool deleteScale(int i) {
+  if (i < 0 || i >= (int)v.scales.size()) return false;
+  v.scales.erase(v.scales.begin() + i);
+  refresh();
+  return true;
+}
+
+float boneSize(const std::string& path, int bone, float factor) {
+  std::string p = normPath(path);
+  size_t slash = p.rfind('\\');
+  std::string dir = slash == std::string::npos ? p : p.substr(0, slash + 1);
+  std::string file = slash == std::string::npos ? p : p.substr(slash + 1);
+  size_t dot = file.rfind('.');
+  if (dot != std::string::npos) file = file.substr(0, dot);
+  std::string name = "Sizes " + file;
+  int idx = -1;
+  for (size_t i = 0; i < v.scales.size(); ++i)
+    if (_stricmp(v.scales[i].name.c_str(), name.c_str()) == 0) idx = (int)i;
+  if (factor < 0) {  // read: any enabled rule for this model
+    for (const ScaleRule& r : v.scales) {
+      bool match = false;
+      for (const auto& m : r.models) match |= m == "*" || p.find(m) != std::string::npos;
+      if (!match || !r.enabled) continue;
+      for (size_t i = 0; i < r.bones.size(); ++i)
+        if (r.bones[i] == bone) return r.factors[i].x;
+    }
+    return 1.0f;
+  }
+  if (idx < 0) {
+    if (std::fabs(factor - 1.0f) < 0.001f) return 1.0f;
+    idx = addScale(name, dir);
+  }
+  ScaleRule& r = v.scales[idx];
+  float f = clampSize(factor);
+  bool found = false;
+  for (size_t i = 0; i < r.bones.size(); ++i)
+    if (r.bones[i] == bone) {
+      found = true;
+      if (std::fabs(f - 1.0f) < 0.001f) {
+        r.bones.erase(r.bones.begin() + i);
+        r.factors.erase(r.factors.begin() + i);
+      } else {
+        r.factors[i] = Scale3{f, f, f};
+      }
+      break;
+    }
+  if (!found && std::fabs(f - 1.0f) >= 0.001f) r.bones.push_back(bone), r.factors.push_back(Scale3{f, f, f});
+  refresh();
+  return std::fabs(f - 1.0f) < 0.001f ? 1.0f : f;
 }
 
 std::string ruleBones(const Rule& r) {
@@ -492,6 +618,7 @@ void resetDefaults() {
   v.cities = splitList(kDefaultCities);
   v.battlegrounds = splitList(kDefaultBattlegrounds);
   v.rules = defaultRules();
+  v.scales.clear();
   refresh();
 }
 
@@ -502,6 +629,8 @@ bool parse(const std::string& path) {
   if (!f) return false;
   std::vector<Rule> rules;
   bool sawRules = false;
+  std::vector<ScaleRule> scales;
+  ScaleRule* curScale = nullptr;
   std::vector<Preset> presets;
   bool sawPresets = false;
   std::vector<Preset> profiles = defaultProfiles();
@@ -518,11 +647,16 @@ bool parse(const std::string& path) {
       section = trim(s.substr(1, e == std::string::npos ? std::string::npos : e - 1));
       cur = nullptr;
       curPreset = nullptr;
+      curScale = nullptr;
       std::string low = section;
       std::transform(low.begin(), low.end(), low.begin(), ::tolower);
       size_t c = section.find_first_of(":. ");
       std::string name = c == std::string::npos ? section : trim(section.substr(c + 1));
-      if (low.rfind("jiggle", 0) == 0) {
+      if (low.rfind("scale", 0) == 0) {
+        scales.emplace_back();
+        curScale = &scales.back();
+        curScale->name = name;
+      } else if (low.rfind("jiggle", 0) == 0) {
         sawRules = true;
         rules.emplace_back();
         cur = &rules.back();
@@ -549,6 +683,10 @@ bool parse(const std::string& path) {
     if (sc != std::string::npos) value = trim(value.substr(0, sc));
     if (cur) {
       setRuleKey(*cur, key, value);
+      continue;
+    }
+    if (curScale) {
+      setScaleKey(*curScale, key, value);
       continue;
     }
     if (curPreset) {
@@ -587,6 +725,7 @@ bool parse(const std::string& path) {
     PX_LOG("config: rules from an older version - %d new built-in rules added", added);
   }
   if (sawRules) v.rules = rules;
+  v.scales = scales;
   if (sawPresets) v.userPresets = presets;
   v.profiles = profiles;
   v.activeProfile.clear();
@@ -665,6 +804,15 @@ bool save() {
             r.strength, r.maxOffset, r.gravity);
     fprintf(f, "children=%d\r\nenabled=%d\r\n", r.children ? 1 : 0, r.enabled ? 1 : 0);
     if (r.root >= 0) fprintf(f, "root=%d\r\n", r.root);
+  }
+  fprintf(f,
+          "\r\n; Size rules: [scale:AnyName] sections. model = path substrings as above; bones = N:factor (0.5..2,\r\n"
+          "; 1 = normal size) or N:XxYxZ (forward x side x up), comma separated; children 1/0 (scale the bone's\r\n"
+          "; descendants too); category (its whose-models mask applies); enabled 1/0.\r\n");
+  for (const ScaleRule& r : v.scales) {
+    fprintf(f, "\r\n[scale:%s]\r\ncategory=%s\r\nmodel=%s\r\nbones=%s\r\nchildren=%d\r\nenabled=%d\r\n", r.name.c_str(),
+            categoryName(r.category), joinList(r.models).c_str(), scaleBones(r).c_str(), r.children ? 1 : 0,
+            r.enabled ? 1 : 0);
   }
   fprintf(f, "\r\n; Performance profiles: the values each one sets. Changes made while a profile is active are kept in it.\r\n");
   for (const Preset& p : v.profiles) {

@@ -252,6 +252,7 @@ function M.Refresh()
   for i = 1, table.getn(M.controls) do M.controls[i]:Refresh() end
   if M.rule then M.editor:Show() else M.editor:Hide() end
   M.UpdateRuleList()
+  M.UpdateSizeList()
   M.RefreshBones()
   M.UpdateButtons()
   M.UpdateStatus()
@@ -613,7 +614,7 @@ end
 M.BONEROWS = 16
 function M.BuildBones()
   local b = CreateFrame("Frame", "PhysicsMenuBones", M.frame)
-  b:SetWidth(260) b:SetHeight(500)
+  b:SetWidth(260) b:SetHeight(560)
   b:SetPoint("TOPLEFT", M.frame, "TOPRIGHT", -8, -20)
   b:SetBackdrop(M.backdrop)
   b:EnableMouse(true)
@@ -650,9 +651,14 @@ function M.BuildBones()
     local t = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     t:SetPoint("LEFT", c, "RIGHT", 2, 0) t:SetWidth(184) t:SetJustifyH("LEFT")
     row.text = t
+    local sel = row:CreateTexture(nil, "BACKGROUND")
+    sel:SetAllPoints(row) sel:SetTexture(1, 0.82, 0, 0.2) sel:Hide()
+    row.sel = sel
     row:SetScript("OnClick", function()
       local path = M.bones.path
       if path and this.bone then P.Poke(path, this.bone, 1.2, 1.2, 1.5) end
+      M.pickBone = this.bone
+      M.RefreshBones()
     end)
     row:EnableMouseWheel(true)
     row:SetScript("OnMouseWheel", function()
@@ -661,13 +667,26 @@ function M.BuildBones()
     end)
     b.rows[i] = row
   end
-  local hint = M.label(b, 18, -108 - M.BONEROWS * 19 - 8,
-    "Click a bone's name to kick it and see what moves. Tick it to add it to the selected rule. The number of vertices a bone moves is on the right.",
+  local y = -108 - M.BONEROWS * 19
+  b.size = M.slider(b, 22, y - 26, 214, "Size", nil, {step = 0.01, lowText = "0.5", highText = "2",
+    help = "Make the selected bone bigger or smaller (only on your screen). 1 = normal. It goes into the size rule \"Sizes <model>\" (Advanced > Sizes), with the bone's children.",
+    get = function()
+      if not M.bones.path or not M.pickBone then return nil end
+      return P.BoneSize(M.bones.path, M.pickBone), 0.5, 2
+    end,
+    set = function(v)
+      if M.bones.path and M.pickBone then P.BoneSize(M.bones.path, M.pickBone, v) end
+      M.RefreshBones(true)
+      M.UpdateSizeList()
+    end})
+  b.sizeLabel = M.label(b, 18, y - 6, "", "GameFontNormalSmall")
+  local hint = M.label(b, 18, y - 62,
+    "Click a bone's name to kick it, see what moves, and pick it for Size. Tick it to add it to the selected rule. The number of vertices a bone moves is on the right.",
     "GameFontDisableSmall")
   hint:SetWidth(226)
 end
 
-function M.RefreshBones()
+function M.RefreshBones(keepSlider)
   local b = M.bones
   if not b or not b:IsShown() then return end
   local path = M.TestModel()
@@ -710,7 +729,10 @@ function M.RefreshBones()
       local t = "Bone " .. e[1]
       if e[2] >= 0 then t = t .. "  |cff808080< " .. e[2] .. "|r" end
       if e[3] > 0 then t = t .. "  |cffffd100" .. e[3] .. "|r" end
+      local sz = P.BoneSize(b.path, e[1])
+      if sz and math.abs(sz - 1) > 0.001 then t = t .. "  |cff88ccffx" .. M.fmt(sz) .. "|r" end
       row.text:SetText(t)
+      if e[1] == M.pickBone then row.sel:Show() else row.sel:Hide() end
       if set[e[1]] then row.check:SetChecked(1) else row.check:SetChecked(nil) end
       if M.rule then row.check:Enable() else row.check:Disable() end
       row:Show()
@@ -719,6 +741,124 @@ function M.RefreshBones()
       row:Hide()
     end
   end
+  if M.pickBone and b.path then
+    b.sizeLabel:SetText("Bone " .. M.pickBone .. " selected")
+    b.size:Show()
+    if not keepSlider then b.size:Refresh() end
+  else
+    b.sizeLabel:SetText("Click a bone to change its size.")
+    b.size:Hide()
+  end
+end
+
+-- ------------------------------------------------------------------ Advanced: Sizes
+M.SIZEROWS = 14
+function M.ScaleData()
+  if not M.scale then return nil end
+  local r = {P.Scale(M.scale)}
+  if not r[1] then return nil end
+  return r
+end
+
+function M.BuildSizes(p)
+  M.check(p, 10, -10, "Size rules on", "general.sizes")
+  M.button(p, 10, -40, 70, "New", function()
+    local path = M.TestModel()
+    local dir = path and string.gsub(string.lower(path), "[^\\]*$", "") or "*"
+    M.scale = P.AddScale("New size rule", dir)
+    M.dirty = true
+    M.Refresh()
+  end, "Add a size rule for your target's model (or yours). The bone picker's Size slider also makes one.")
+  M.button(p, 84, -40, 70, "Delete", function()
+    if M.scale then P.DeleteScale(M.scale) M.scale = nil M.dirty = true M.Refresh() end
+  end, "Delete the selected size rule.")
+
+  local sf = CreateFrame("ScrollFrame", "PhysicsMenuSizeScroll", p, "FauxScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -70)
+  sf:SetWidth(200) sf:SetHeight(M.SIZEROWS * 18)
+  sf:SetScript("OnVerticalScroll", function() FauxScrollFrame_OnVerticalScroll(18, M.UpdateSizeList) end)
+  M.sizeScroll = sf
+  M.sizeRows = {}
+  for i = 1, M.SIZEROWS do
+    local row = CreateFrame("Button", "PhysicsMenuSizeRow" .. i, p)
+    row:SetWidth(200) row:SetHeight(18)
+    row:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -70 - (i - 1) * 18)
+    row:SetFrameLevel(sf:GetFrameLevel() + 2)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    local sel = row:CreateTexture(nil, "BACKGROUND")
+    sel:SetAllPoints(row) sel:SetTexture(1, 0.82, 0, 0.2) sel:Hide()
+    row.sel = sel
+    local c = CreateFrame("CheckButton", "PhysicsMenuSizeRow" .. i .. "Check", row, "UICheckButtonTemplate")
+    c:SetWidth(18) c:SetHeight(18)
+    c:SetPoint("LEFT", row, "LEFT", 0, 0)
+    c:SetScript("OnClick", function()
+      local r = this:GetParent().scale
+      if r then P.SetScale(r, "enabled", this:GetChecked() and "1" or "0") M.dirty = true M.Refresh() end
+    end)
+    row.check = c
+    local t = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t:SetPoint("LEFT", c, "RIGHT", 2, 0) t:SetWidth(178) t:SetJustifyH("LEFT")
+    row.text = t
+    row:SetScript("OnClick", function() M.scale = this.scale M.Refresh() end)
+    M.sizeRows[i] = row
+  end
+  M.sizeEmpty = M.label(p, 14, -76, "No size rules yet. Use the bone picker's Size slider (Rules tab), or New.",
+    "GameFontDisableSmall")
+  M.sizeEmpty:SetWidth(200)
+
+  local e = CreateFrame("Frame", nil, p)
+  e:SetPoint("TOPLEFT", p, "TOPLEFT", 246, 0)
+  e:SetWidth(310) e:SetHeight(400)
+  M.sizeEditor = e
+  M.edit(e, 50, -12, 246, "Name", function() local r = M.ScaleData() return r and r[1] end,
+    function(t) if M.scale then P.SetScale(M.scale, "name", t) end end, "The rule's name. Press Enter to apply.")
+  M.check(e, 0, -40, "On", nil, "Turn this size rule on or off.",
+    function(on) if M.scale then P.SetScale(M.scale, "enabled", on and "1" or "0") M.UpdateSizeList() end end,
+    function() local r = M.ScaleData() return r and r[3] end)
+  M.check(e, 110, -40, "Children grow with it", nil,
+    "On: the bone's child bones are scaled with it (a whole tail or ponytail). Off: only this bone.",
+    function(on) if M.scale then P.SetScale(M.scale, "children", on and "1" or "0") end end,
+    function() local r = M.ScaleData() return r and r[4] end)
+  M.dropdown(e, 4, -76, 110, "Category", function()
+    local t = {}
+    for i = 1, table.getn(M.CATORDER) do table.insert(t, {M.CATS[M.CATORDER[i]], M.CATORDER[i]}) end
+    return t
+  end, function() local r = M.ScaleData() return r and r[2] end,
+    function(v) if M.scale then P.SetScale(M.scale, "category", v) end end,
+    "The category's whose-models setting (Body tab) applies to this rule too.")
+  M.edit(e, 50, -132, 246, "Models", function() local r = M.ScaleData() return r and r[5] end,
+    function(t) if M.scale then P.SetScale(M.scale, "models", t) end end,
+    "Model paths this rule is for (parts of the path, comma separated; * = any). Press Enter to apply.")
+  M.edit(e, 50, -158, 246, "Bones", function() local r = M.ScaleData() return r and r[6] end,
+    function(t) if M.scale then P.SetScale(M.scale, "bones", t) end end,
+    "Bone:size pairs, comma separated: 9:1.2 makes bone 9 20% bigger (0.5 to 2). 9:1.2x1x0.9 sizes it forward x side x up. Press Enter to apply.")
+  M.label(e, 4, -190, "Sizes change only how models look on your screen. Things attached to a resized bone (helmets, weapons) resize with it.",
+    "GameFontDisableSmall"):SetWidth(296)
+end
+
+function M.UpdateSizeList()
+  if not M.sizeRows then return end
+  local n = P.Scales() or 0
+  FauxScrollFrame_Update(M.sizeScroll, n, M.SIZEROWS, 18)
+  local off = FauxScrollFrame_GetOffset(M.sizeScroll)
+  for r = 1, M.SIZEROWS do
+    local row = M.sizeRows[r]
+    local i = r + off
+    local name, cat, en = P.Scale(i)
+    if name and i <= n then
+      row.scale = i
+      row.text:SetText(name .. " |cff808080" .. cat .. "|r")
+      if en then row.check:SetChecked(1) else row.check:SetChecked(nil) end
+      if i == M.scale then row.sel:Show() else row.sel:Hide() end
+      row:Show()
+    else
+      row.scale = nil
+      row:Hide()
+    end
+  end
+  if n == 0 then M.sizeEmpty:Show() else M.sizeEmpty:Hide() end
+  if M.scale and M.scale > n then M.scale = nil end
+  if M.scale then M.sizeEditor:Show() else M.sizeEditor:Hide() end
 end
 
 -- ------------------------------------------------------------------ Advanced: Plants, Grass, Performance
@@ -833,10 +973,11 @@ function M.Build()
     return p
   end
   M.tabs = {}
-  local tabs = {{"body", "Body"}, {"rules", "Rules"}, {"plants", "Plants"}, {"grass", "Grass"}, {"perf", "Performance"}}
+  local tabs = {{"body", "Body"}, {"rules", "Rules"}, {"sizes", "Sizes"}, {"plants", "Plants"}, {"grass", "Grass"},
+                {"perf", "Performance"}}
   for i = 1, table.getn(tabs) do
     local key = tabs[i][1]
-    local t = M.button(f, 20 + (i - 1) * 104, -40, 100, tabs[i][2], function() M.ShowTab(key) end)
+    local t = M.button(f, 18 + (i - 1) * 92, -40, 90, tabs[i][2], function() M.ShowTab(key) end)
     t.page = key
     M.tabs[i] = t
   end
@@ -847,6 +988,7 @@ function M.Build()
   M.BuildPlants(page("plants", -70))
   M.BuildGrass(page("grass", -70))
   M.BuildPerformance(page("perf", -70))
+  M.BuildSizes(page("sizes", -70))
   M.BuildBones()
 
   M.button(f, 18, 16, 80, "Defaults", function() StaticPopup_Show("PHYSICS_DEFAULTS") end,

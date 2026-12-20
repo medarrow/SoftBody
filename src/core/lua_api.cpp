@@ -24,6 +24,9 @@
 //   Physics.KeyInfo(key)          -> value, min, max, default, description
 //   Physics.Snapshot() / Physics.Restore() -> the menu's Cancel: puts every value, rule and preset back
 //   Physics.UnitModel("target")   -> that unit's model file
+//   Physics.Scales() / Scale(i or name) -> name, category, enabled, children, models, bones
+//   Physics.SetScale(i or name, key, value) / AddScale(name, models) -> index / DeleteScale(i or name)
+//   Physics.BoneSize(path, bone [, factor]) -> that bone's size (the bone picker's slider; 1 = normal)
 //   /physics (or /softbody)       -> the config menu (src/menu/menu.lua, embedded as a resource)
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
@@ -421,6 +424,84 @@ int __fastcall lUnitModel(void* L) {
   return 1;
 }
 
+// Size rules ([scale:*]): by 1-based index or name
+int scaleArg(void* L, int i) {
+  if (pGetTop(L) >= i && pType(L, i) == kTNumber) {
+    int n = (int)pToNumber(L, i) - 1;
+    return n >= 0 && n < (int)cfg::v.scales.size() ? n : -1;
+  }
+  std::string name = argStr(L, i);
+  for (size_t r = 0; r < cfg::v.scales.size(); ++r)
+    if (_stricmp(cfg::v.scales[r].name.c_str(), name.c_str()) == 0) return (int)r;
+  return -1;
+}
+
+int __fastcall lScales(void* L) {
+  pPushNumber(L, (double)cfg::v.scales.size());
+  return 1;
+}
+
+// Physics.Scale(i or name) -> name, category, enabled, children, models, bones
+int __fastcall lScale(void* L) {
+  models::lock();
+  int i = scaleArg(L, 1);
+  if (i < 0) {
+    models::unlock();
+    pPushNil(L);
+    return 1;
+  }
+  cfg::ScaleRule r = cfg::v.scales[i];
+  models::unlock();
+  pPushString(L, r.name.c_str());
+  pPushString(L, cfg::categoryName(r.category));
+  pPushBoolean(L, r.enabled ? 1 : 0);
+  pPushBoolean(L, r.children ? 1 : 0);
+  pPushString(L, cfg::joinList(r.models).c_str());
+  pPushString(L, cfg::scaleBones(r).c_str());
+  return 6;
+}
+
+int __fastcall lSetScale(void* L) {
+  models::lock();
+  int i = scaleArg(L, 1);
+  bool ok = i >= 0 && cfg::setScale(i, argStr(L, 2), argStr(L, 3));
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+int __fastcall lAddScale(void* L) {
+  models::lock();
+  int i = cfg::addScale(argStr(L, 1), argStr(L, 2));
+  models::unlock();
+  pPushNumber(L, i + 1);
+  return 1;
+}
+
+int __fastcall lDeleteScale(void* L) {
+  models::lock();
+  int i = scaleArg(L, 1);
+  bool ok = cfg::deleteScale(i);
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+// Physics.BoneSize(modelPath, bone [, factor]) -> the bone's size (sets it first when factor is given)
+int __fastcall lBoneSize(void* L) {
+  models::lock();
+  float f = cfg::boneSize(argStr(L, 1), (int)argNum(L, 2, -1), (float)argNum(L, 3, -1));
+  models::unlock();
+  pPushNumber(L, f);
+  return 1;
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -439,6 +520,8 @@ const LuaReg kFunctions[] = {
     {"Presets", &lPresets}, {"Preset", &lPreset}, {"SavePreset", &lSavePreset}, {"DeletePreset", &lDeletePreset},
     {"Bones", &lBones}, {"Nearest", &lNearest}, {"FindModelOffset", &lFindModelOffset}, {"Who", &lWho}, {"Context", &lContext}, {"Profile", &lProfile}, {"Profiles", &lProfiles},
     {"KeyInfo", &lKeyInfo}, {"Snapshot", &lSnapshot}, {"Restore", &lRestore}, {"UnitModel", &lUnitModel},
+    {"Scales", &lScales}, {"Scale", &lScale}, {"SetScale", &lSetScale}, {"AddScale", &lAddScale},
+    {"DeleteScale", &lDeleteScale}, {"BoneSize", &lBoneSize},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},

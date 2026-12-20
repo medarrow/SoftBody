@@ -12,6 +12,7 @@
 #include "config.h"
 #include "mathx.h"
 #include "models.h"
+#include "sizes.h"
 
 namespace px::softbody {
 
@@ -223,12 +224,13 @@ void run(Ctx& c) {
       if (dt > 0) springStep(p, P, dt, hz, zeta, grav);
       kick(p, c.model, en.bone, t.path);
       V3 off = p.x - P;
-      float lim = maxOff * c.scale, l = len(off);
+      float size = sizes::sizeOf(c.shared, en.bone);  // a bigger part swings proportionally further
+      float lim = maxOff * c.scale * size, l = len(off);
       if (l > lim && l > 0) {
         off = off * (lim / l);
         p.x = P + off;
       }
-      off = off * strength;
+      off = off * (strength * size);
       applyToBones(c.model, en.affected, translation(xformD(off, c.view)));
     } else {
       // tip: the first child's pivot, else extend from the parent

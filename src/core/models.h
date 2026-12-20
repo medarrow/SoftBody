@@ -117,4 +117,10 @@ int countTypes(const std::string& filter);
 // every bone, comma separated (vertices = how many vertices it moves, over every geoset).
 bool boneList(const std::string& filter, std::string& path, int& count, std::string& list);
 
+// Debug (T49 mesh research): the first model type matching `filter`: its skin profile, buffers and the render
+// path, as one report line (also logged).
+std::string meshInfo(const std::string& filter);
+// Debug: frees the model type's index/vertex buffers (CM2Shared 0x71DFF0) so the next draw rebuilds them.
+bool meshRebuild(const std::string& filter);
+
 }  // namespace px::models

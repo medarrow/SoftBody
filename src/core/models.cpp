@@ -46,6 +46,7 @@ struct Fake {
 };
 
 std::unordered_map<uintptr_t, TypeInfo> g_types;
+uintptr_t g_lastScene = 0;  // a scene seen recently (for meshInfo's render path flag)
 std::unordered_map<uintptr_t, Inst> g_inst;
 std::unordered_map<uintptr_t, DWORD> g_seen;  // every animated model -> last tick (for units::findModelOffset)
 bool g_trackSeen = false;
@@ -132,6 +133,7 @@ void process(uintptr_t model) {
   }
   if (t.boneCount == 0) return;
 
+  g_lastScene = scene;
   const float* view = reinterpret_cast<const float*>(scene + m2::SceneView);
   const float* invView = reinterpret_cast<const float*>(scene + m2::SceneInvView);
   const float* mv = reinterpret_cast<const float*>(model + m2::ModelViewMatrix);
@@ -499,6 +501,77 @@ bool vertexCounts(uintptr_t hdr, int boneCount, int* out) {
   }
 }
 }  // namespace
+
+namespace {
+
+int meshInner(uintptr_t shared, uintptr_t hdr, char* out, size_t n) {
+  uintptr_t skin = rd<uintptr_t>(shared + 0x138);
+  if (!validPtr(skin)) return snprintf(out, n, "no skin profile");
+  uint32_t nIdx = rd<uint32_t>(skin + 0), nTri = rd<uint32_t>(skin + 8), nProp = rd<uint32_t>(skin + 0x10);
+  uint32_t nSub = rd<uint32_t>(skin + 0x18), nTex = rd<uint32_t>(skin + 0x20), lod = rd<uint32_t>(skin + 0x28);
+  int k = snprintf(out, n,
+                   "hdrVerts %u | skin %p: vertexList %u, triIndices %u, props %u, submeshes %u, texUnits %u, lod %u | "
+                   "IB %p/%p VB %p/%p flag150 %u sub158 %p copies15C %u | scene32F0 %u",
+                   rd<uint32_t>(hdr + m2::HdrVertexCount), (void*)skin, nIdx, nTri, nProp, nSub, nTex, lod,
+                   (void*)rd<uintptr_t>(shared + 0x140), (void*)rd<uintptr_t>(shared + 0x144),
+                   (void*)rd<uintptr_t>(shared + 0x148), (void*)rd<uintptr_t>(shared + 0x14C), rd<uint32_t>(shared + 0x150),
+                   (void*)rd<uintptr_t>(shared + 0x158), rd<uint32_t>(shared + 0x15C),
+                   g_lastScene ? rd<uint32_t>(g_lastScene + 0x32F0) : 0xFFFFFFFFu);
+  uintptr_t subs = rd<uintptr_t>(skin + 0x1C), copy = rd<uintptr_t>(shared + 0x158);
+  for (uint32_t i = 0; i < nSub && i < 6 && k < (int)n - 120; ++i) {
+    uintptr_t s = subs + i * 0x20;
+    k += snprintf(out + k, n - k, " | sub%u id %u v %u+%u t %u+%u bones %u+%u infl %u", i, rd<uint16_t>(s), rd<uint16_t>(s + 4),
+                  rd<uint16_t>(s + 6), rd<uint16_t>(s + 8), rd<uint16_t>(s + 0xA), rd<uint16_t>(s + 0xE), rd<uint16_t>(s + 0xC),
+                  rd<uint16_t>(s + 0x10));
+    if (validPtr(copy)) k += snprintf(out + k, n - k, " (copy t %u)", rd<uint16_t>(copy + i * 0x20 + 8));
+  }
+  return k;
+}
+
+int meshSafe(uintptr_t shared, uintptr_t hdr, char* out, size_t n) {
+  __try {
+    return meshInner(shared, hdr, out, n);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return snprintf(out, n, "fault reading the mesh");
+  }
+}
+}  // namespace
+
+std::string meshInfo(const std::string& filter) {
+  std::string f = cfg::normPath(filter);
+  char buf[2048] = {0};
+  std::string path;
+  lock();
+  for (auto& kv : g_types)
+    if (kv.second.hdr && (f.empty() || kv.second.path.find(f) != std::string::npos)) {
+      path = kv.second.path;
+      meshSafe(kv.first, kv.second.hdr, buf, sizeof buf);
+      break;
+    }
+  unlock();
+  if (path.empty()) return "no model type matches";
+  std::string r = path + ": " + buf;
+  PX_LOG("mesh: %s", r.c_str());
+  return r;
+}
+
+bool meshRebuild(const std::string& filter) {
+  typedef void(__fastcall * FreeBuffersFn)(uintptr_t shared, void* edx);
+  const auto pFree = reinterpret_cast<FreeBuffersFn>(0x71DFF0);  // thiscall CM2Shared::FreeBuffers
+  std::string f = cfg::normPath(filter);
+  uintptr_t shared = 0;
+  lock();
+  for (auto& kv : g_types)
+    if (kv.second.hdr && (f.empty() || kv.second.path.find(f) != std::string::npos)) {
+      shared = kv.first;
+      break;
+    }
+  unlock();
+  if (!shared) return false;
+  pFree(shared, nullptr);
+  PX_LOG("mesh: freed the buffers of %p", (void*)shared);
+  return true;
+}
 
 bool boneList(const std::string& filter, std::string& path, int& count, std::string& list) {
   std::string f = cfg::normPath(filter);

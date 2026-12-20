@@ -502,6 +502,17 @@ int __fastcall lBoneSize(void* L) {
   return 1;
 }
 
+// Physics.MeshInfo(filter) -> (debug) skin profile, buffers and render path of a model type
+int __fastcall lMeshInfo(void* L) {
+  pPushString(L, models::meshInfo(argStr(L, 1)).c_str());
+  return 1;
+}
+
+int __fastcall lMeshRebuild(void* L) {
+  pPushBoolean(L, models::meshRebuild(argStr(L, 1)) ? 1 : 0);
+  return 1;
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -521,7 +532,7 @@ const LuaReg kFunctions[] = {
     {"Bones", &lBones}, {"Nearest", &lNearest}, {"FindModelOffset", &lFindModelOffset}, {"Who", &lWho}, {"Context", &lContext}, {"Profile", &lProfile}, {"Profiles", &lProfiles},
     {"KeyInfo", &lKeyInfo}, {"Snapshot", &lSnapshot}, {"Restore", &lRestore}, {"UnitModel", &lUnitModel},
     {"Scales", &lScales}, {"Scale", &lScale}, {"SetScale", &lSetScale}, {"AddScale", &lAddScale},
-    {"DeleteScale", &lDeleteScale}, {"BoneSize", &lBoneSize},
+    {"DeleteScale", &lDeleteScale}, {"BoneSize", &lBoneSize}, {"MeshInfo", &lMeshInfo}, {"MeshRebuild", &lMeshRebuild},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},

@@ -126,6 +126,17 @@ writes to a "Sizes <model>" rule, and the **Sizes** tab lists and edits every ru
 `SetScale`, `AddScale`, `DeleteScale`, `BoneSize(path, bone [, size])`. Items attached to a resized bone (helmets,
 weapons) resize with it.
 
+## Mesh detail and the model viewer
+
+`[detail:Name]` sections add smooth (Loop) subdivision to matching models: `model=` path parts, `bones=` to refine
+only near those bones (empty = the whole model, as many geosets as fit the client's 16-bit limits), `geosets=`,
+`level=` 0-2, `smooth=` 1/0, `children=` 1/0, `enabled=` 1/0. `general.detail=0` turns them all off.
+
+`/physics view [unit]` opens a full-screen model viewer with mesh debug lines: wire (yellow = faces made by the
+subdivision), face and vertex normals, flipped faces, open borders, and vertices with too many bone weights. Drag
+or use the sliders to spin, zoom and move it; Pause holds a pose (`<` and `>` step it); hidden geosets are skipped
+unless "Show hidden geosets" is ticked. `Physics.DebugView(mask, unit)` draws the same lines over a unit in the world.
+
 ## Config menu
 
 `/physics` (or `/softbody`, or the minimap button) opens the settings window. Its Lua lives inside the DLL

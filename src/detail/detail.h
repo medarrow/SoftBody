@@ -18,7 +18,7 @@ std::string report(const std::string& filter);  // what is applied to the first 
 const std::vector<char>* newFlags(uintptr_t shared);
 
 // Debug view (debugview.cpp): lines drawn over one unit's model after the world's opaque models.
-enum View { Wire = 1, FaceNormals = 2, VertexNormals = 4, Flipped = 8, Borders = 16, Weights = 32 };
+enum View { Wire = 1, FaceNormals = 2, VertexNormals = 4, Flipped = 8, Borders = 16, Weights = 32, Hidden = 64 };
 bool installHooks();                         // before MH_EnableHook(MH_ALL_HOOKS)
 void setView(int mask, const std::string& unit);  // 0 = off
 std::string viewReport();

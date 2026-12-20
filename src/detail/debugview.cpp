@@ -8,6 +8,8 @@
 //   8 Flipped        faces whose winding disagrees with their vertex normals (red)
 //  16 Borders        open edges, one face only (orange): where geosets meet or holes are
 //  32 Weights        vertices with more bone weights than their submesh's influence count (red dots)
+//  64 Hidden         also draw hidden geosets (other hair styles, gear pieces not worn); off = only what is drawn.
+//                    Visibility: model+0x98 -> u32 per submesh, 0 = hidden (as the client's CPU skinning reads it)
 // Lines have no depth test: the far side shows too, dimmed when Wire is on.
 
 #include <d3d9.h>
@@ -88,6 +90,7 @@ void addLine(float x0, float y0, float x1, float y1, DWORD col) {
 
 DWORD dim(DWORD c) { return (c & 0x00FFFFFF) | 0x50000000; }
 
+std::string g_visIds;
 struct Stats {
   int verts = 0, faces = 0, facing = 0, flipped = 0, border = 0, overInf = 0, newVerts = 0;
 };
@@ -182,9 +185,29 @@ bool buildInner(uintptr_t model, const Proj& proj, Stats& st) {
   };
   const uint16_t* T = reinterpret_cast<const uint16_t*>(tr);
   uint32_t nF = nT / 3;
+  // faces of hidden submeshes are skipped (unless the Hidden view is on)
+  std::vector<char> faceShown(nF, 1);
+  g_visIds = "all (hidden ones too)";
+  uintptr_t vis = rd<uintptr_t>(model + 0x98);
+  if (!(g_mask & Hidden) && validPtr(vis) && validPtr(sb) && nS < 1024) {
+    std::fill(faceShown.begin(), faceShown.end(), 0);
+    g_visIds.clear();
+    for (uint32_t si = 0; si < nS; ++si) {
+      if (rd<uint32_t>(vis + si * 4) == 0) continue;
+      g_visIds += (g_visIds.empty() ? "" : " ") + std::to_string(rd<uint16_t>(sb + si * 0x20));
+      uint32_t ts = rd<uint16_t>(sb + si * 0x20 + 8), tc = rd<uint16_t>(sb + si * 0x20 + 0xA);
+      for (uint32_t f = ts / 3; f < (ts + tc) / 3 && f < nF; ++f) faceShown[f] = 1;
+    }
+  }
+  std::vector<char> vertShown(nV, 0);
+  for (uint32_t f = 0; f < nF; ++f)
+    if (faceShown[f])
+      for (int c = 0; c < 3; ++c)
+        if (T[f * 3 + c] < nV) vertShown[T[f * 3 + c]] = 1;
   if (g_mask & Borders)
     for (uint32_t f = 0; f < nF; ++f)
-      for (int c = 0; c < 3; ++c) ++edgeCount[key(T[f * 3 + c], T[f * 3 + (c + 1) % 3])];
+      if (faceShown[f])
+        for (int c = 0; c < 3; ++c) ++edgeCount[key(T[f * 3 + c], T[f * 3 + (c + 1) % 3])];
 
   const V3 eye = proj.eye();
   // which screen winding faces the camera: decided by the faces whose normals face it
@@ -198,13 +221,13 @@ bool buildInner(uintptr_t model, const Proj& proj, Stats& st) {
     V3 ctr = (wp[a] + wp[b] + wp[c]) * (1.0f / 3.0f);
     normFacing[f] = dot(n, eye - ctr) > 0;
     area[f] = (on[a] && on[b] && on[c]) ? (sx[b] - sx[a]) * (sy[c] - sy[a]) - (sy[b] - sy[a]) * (sx[c] - sx[a]) : 0.0f;
-    if (area[f] != 0 && normFacing[f]) (area[f] > 0 ? agree : disagree)++;
+    if (faceShown[f] && area[f] != 0 && normFacing[f]) (area[f] > 0 ? agree : disagree)++;
   }
   float frontSign = agree >= disagree ? 1.0f : -1.0f;
 
   for (uint32_t f = 0; f < nF; ++f) {
     int v[3] = {T[f * 3], T[f * 3 + 1], T[f * 3 + 2]};
-    if (!on[v[0]] || !on[v[1]] || !on[v[2]]) continue;
+    if (!faceShown[f] || !on[v[0]] || !on[v[1]] || !on[v[2]]) continue;
     ++st.faces;
     bool facing = area[f] * frontSign > 0;
     bool flipped = area[f] != 0 && (facing != (bool)normFacing[f]);
@@ -248,7 +271,7 @@ bool buildInner(uintptr_t model, const Proj& proj, Stats& st) {
         for (uint32_t i = vs; i < (uint32_t)vs + vc && i < nV; ++i) limit[i] = (uint8_t)std::max<uint16_t>(1, mi);
       }
     for (uint32_t i = 0; i < nV; ++i) {
-      if (!on[i]) continue;
+      if (!on[i] || !vertShown[i]) continue;
       bool facing = dot(wn[i], eye - wp[i]) > 0;
       if ((g_mask & VertexNormals) && facing) {
         float x1, y1;
@@ -372,7 +395,7 @@ void __fastcall hkSceneDraw(void* self, void* edx, int pass) {
   char b[220];
   snprintf(b, sizeof b, "%d vertices (%d from subdivision), %d faces on screen, %d facing, %d flipped, %d border edges, %d over influences",
            st.verts, st.newVerts, st.faces, st.facing, st.flipped, st.border, st.overInf);
-  g_report = b;
+  g_report = std::string(b) + "\nVisible geosets: " + g_visIds;
   drawLines(dev);
 }
 

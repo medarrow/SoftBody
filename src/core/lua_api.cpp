@@ -31,7 +31,7 @@
 //   Physics.SetDetail(i or name, key, value) / AddDetail(name, models) -> index / DeleteDetail(i or name)
 //   Physics.DetailInfo(filter)    -> the mesh detail applied to that model type
 //   Physics.DebugView(mask, unit) -> report: mesh debug lines (1 wire, 2 face normals, 4 vertex normals, 8 flipped,
-//                                 16 borders, 32 weights over influences; 0 off)
+//                                 16 borders, 32 weights over influences, 64 hidden geosets too; 0 off)
 //   /physics (or /softbody)       -> the config menu (src/menu/menu.lua, embedded as a resource)
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
@@ -597,7 +597,7 @@ int __fastcall lDetailInfo(void* L) {
 }
 
 // Physics.DebugView(mask, unit) -> report. mask: 1 wire, 2 face normals, 4 vertex normals, 8 flipped, 16 borders,
-// 32 weights over the submesh influence count; 0 = off. unit defaults to the last one (first: "target").
+// 32 weights over the submesh influence count, 64 hidden geosets too; 0 = off. unit defaults to the last one (first: "target").
 int __fastcall lDebugView(void* L) {
   if (pGetTop(L) >= 1) detail::setView((int)pToNumber(L, 1), pGetTop(L) >= 2 ? argStr(L, 2) : std::string());
   pPushString(L, detail::viewReport().c_str());

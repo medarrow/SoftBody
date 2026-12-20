@@ -1101,13 +1101,20 @@ M.pauseSeq = 66
 function M.ViewerApply()
   local f = M.viewer
   if not f then return end
+  f.facing = math.mod(math.mod(f.facing, 6.2832) + 6.2832, 6.2832)
   f.model:SetPosition(f.zoom, f.panX, f.panY)
   f.model:SetFacing(f.facing)
+  if f.sliders then
+    f.syncing = true
+    for i = 1, table.getn(f.sliders) do f.sliders[i]:SetValue(f[f.sliders[i].key]) end
+    f.syncing = false
+  end
   for i = 1, table.getn(M.views) do
     local b = f.buttons[i]
     local on = math.mod(math.floor(M.viewMask / M.views[i][1]), 2) == 1
     b:SetText((on and "|cff40ff40" or "|cff808080") .. M.views[i][2] .. "|r")
   end
+  if f.hiddenBox then f.hiddenBox:SetChecked(math.mod(math.floor(M.viewMask / 64), 2) == 1) end
   P.DebugView(f:IsShown() and M.viewMask or 0, "viewer")
 end
 
@@ -1182,6 +1189,46 @@ function M.BuildViewer()
     v.zoom, v.panX, v.panY, v.facing = M.viewerZoom, 0, 0, 0
     M.ViewerApply()
   end)
+  -- sliders for exact control (they follow mouse drags too)
+  f.sliders = {}
+  local defs = {
+    {"facing", "Spin", 0, 6.2832, 0.01, function(v) return string.format("%d°", math.floor(v * 57.2958 + 0.5)) end},
+    {"zoom", "Zoom", -12, 4, 0.05, function(v) return string.format("%.2f", v) end},
+    {"panX", "Move sideways", -4, 4, 0.01, function(v) return string.format("%.2f", v) end},
+    {"panY", "Move up/down", -4, 4, 0.01, function(v) return string.format("%.2f", v) end},
+  }
+  for i = 1, table.getn(defs) do
+    local d = defs[i]
+    local sname = "PhysicsViewerSlider" .. i
+    local sl = CreateFrame("Slider", sname, f, "OptionsSliderTemplate")
+    sl:SetWidth(220)
+    sl:SetHeight(16)
+    sl:SetPoint("TOPRIGHT", f, "TOPRIGHT", -24, -40 - (i - 1) * 46)
+    sl:SetMinMaxValues(d[3], d[4])
+    sl:SetValueStep(d[5])
+    getglobal(sname .. "Low"):SetText("")
+    getglobal(sname .. "High"):SetText("")
+    sl.key, sl.label, sl.fmt = d[1], d[2], d[6]
+    sl:SetScript("OnValueChanged", function()
+      getglobal(this:GetName() .. "Text"):SetText(this.label .. ": " .. this.fmt(this:GetValue()))
+      if M.viewer.syncing then return end
+      M.viewer[this.key] = this:GetValue()
+      M.ViewerApply()
+    end)
+    f.sliders[i] = sl
+  end
+  -- hidden geosets (other hair styles, gear not worn): skipped unless this is ticked
+  local hid = CreateFrame("CheckButton", "PhysicsViewerHidden", f, "UICheckButtonTemplate")
+  hid:SetWidth(24)
+  hid:SetHeight(24)
+  hid:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 38)
+  getglobal("PhysicsViewerHiddenText"):SetText("Show hidden geosets")
+  hid:SetScript("OnClick", function()
+    local on = math.mod(math.floor(M.viewMask / 64), 2) == 1
+    M.viewMask = M.viewMask + (on and -64 or 64)
+    M.ViewerApply()
+  end)
+  f.hiddenBox = hid
   local close = CreateFrame("Button", "PhysicsViewerClose", f, "UIPanelButtonTemplate")
   close:SetWidth(80)
   close:SetHeight(22)

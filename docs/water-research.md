@@ -74,3 +74,36 @@ swimming). Vertices are 33.33 / 8 = 4.17 yards apart.
 - **T41 splash** can start a ripple ring at the entry point.
 - The physics height is separate (collision and swimming use the MCLQ data, not these positions), so ripples are
   visual only.
+
+## Plan: denser water near the player (T53-T58)
+
+The client's water is a 9x9 grid per chunk (4.17 yards apart), too coarse for wakes. The plan swaps the liquid
+objects' buffers near the player for denser ones of our own, so the client still draws them with its own states,
+textures, fog and order.
+
+- **Draw facts this relies on** (`0x68DB90`, type 0): the batch passed to `0x58A830` is
+  `{primitive 4, start 0, count = [object+0x408] (u16), min index 0, max index 0x50}`. The index count comes from the
+  object, but **the highest vertex index is hard-coded to 80** (`mov word [ebp-4], 0x50` at `0x68DC8B`; the same in
+  the other two draw functions). A denser buffer therefore needs that value changed while our chunk draws: a hook on
+  `0x68DE40` marks "ours", and a hook on `0x58A830` writes our vertex count - 1 into the batch.
+- **T53 buffers:** for chunks within the radius, create a vertex GxBuf of (8N+1)^2 x 40 bytes and an index GxBuf
+  (`0x58A140`), put them in object+0x400/+0x404, keep their valid bytes (+0x1C/+0x1D) set so the client never refills
+  them, and store the index count in +0x408. Put the client's own buffers back when the chunk leaves the radius,
+  before `0x68CEA0` returns buffers to the pool (chunk unload: hook it), and on DLL unload.
+- **T54 fill:** call the client's fill for the type (`0x68D790` / `0x68D690` / `0x68D890`, thiscall with an output
+  pointer) into a scratch 81-vertex array, then upsample: heights bicubic, the rest bilinear. Indices from our own
+  strip builder over the 8x8 tiles, honouring the tile flags (+0x10) so shorelines and holes match.
+- **T55 borders:** sample all dense chunks from one world-aligned grid; next to a client chunk keep the border on the
+  coarse straight edges with no ripple height, and fade ripples to zero near the edge of the dense area. A water
+  wireframe in the debug view to check.
+- **T56 visibility:** water is fixed-function with a (0,0,1) normal and no lighting, so heights alone barely show
+  from above; bend the texture coordinates with the slope and lift crests through alpha/brightness if the format or a
+  texture stage allows. Captures at 0, 4 and 8 subdivisions.
+- **T57 cost:** refill a dense chunk only when its heights changed this frame, with a per-frame budget (all 9 chunks
+  at 8 subdivisions moving = about 1.5 MB of vertices a frame).
+- **T58 settings:** water.detail (0, 2, 4, 8), water.radius, water.ripples, strength; per performance profile; a
+  Water tab with stats.
+- **T37 ripples** then run a damped wave equation on a world-aligned grid around the player at the dense spacing,
+  with wakes from units moving in water, written into the dense vertices.
+- Decision D11 (sheet): default 4 subdivisions (1.04 yd, 1,089 vertices a chunk) over the 3x3 chunks around you, 8
+  as an option.

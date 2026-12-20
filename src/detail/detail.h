@@ -14,6 +14,7 @@ namespace px::detail {
 void tick();                                 // main thread: apply, change or undo rules (one model type per call)
 void restoreAll();                           // put every original mesh back (DLL unload)
 std::string report(const std::string& filter);  // what is applied to the first matching type
+std::string totals();                        // every applied type: count, triangles added, memory
 // For the debug view: per skin vertex, 1 = made by subdivision (nullptr if the type has no mesh detail).
 const std::vector<char>* newFlags(uintptr_t shared);
 

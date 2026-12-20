@@ -29,7 +29,7 @@
 //   Physics.BoneSize(path, bone [, factor]) -> that bone's size (the bone picker's slider; 1 = normal)
 //   Physics.Details() / Detail(i or name) -> name, enabled, level, smooth, children, models, bones, geosets
 //   Physics.SetDetail(i or name, key, value) / AddDetail(name, models) -> index / DeleteDetail(i or name)
-//   Physics.DetailInfo(filter)    -> the mesh detail applied to that model type
+//   Physics.DetailInfo(filter)    -> the mesh detail applied to that model type, totals for all types
 //   Physics.DebugView(mask, unit) -> report: mesh debug lines (1 wire, 2 face normals, 4 vertex normals, 8 flipped,
 //                                 16 borders, 32 weights over influences, 64 hidden geosets too; 0 off)
 //   /physics (or /softbody)       -> the config menu (src/menu/menu.lua, embedded as a resource)
@@ -593,7 +593,8 @@ int __fastcall lDeleteDetail(void* L) {
 // Physics.DetailInfo(filter) -> what mesh detail is applied to the first matching model type
 int __fastcall lDetailInfo(void* L) {
   pPushString(L, detail::report(argStr(L, 1)).c_str());
-  return 1;
+  pPushString(L, detail::totals().c_str());
+  return 2;
 }
 
 // Physics.DebugView(mask, unit) -> report. mask: 1 wire, 2 face normals, 4 vertex normals, 8 flipped, 16 borders,

@@ -420,6 +420,8 @@ struct Applied {
   uint8_t skin[kSkinSize] = {};
   std::string sig, info;
   bool active = false;
+  size_t bytes = 0;        // our arrays
+  uint32_t trisAdded = 0;
 };
 
 std::map<uintptr_t, std::unique_ptr<Applied>> g_applied;  // by CM2Shared
@@ -557,9 +559,12 @@ bool build(const models::TypeRef& t, const cfg::DetailRule& r, Applied& a) {
   memcpy(a.skin + 0x10, &nv, 4);
   memcpy(a.skin + 0x14, &pp, 4);
   memcpy(a.skin + 0x1C, &ps, 4);
-  char b[200];
-  snprintf(b, sizeof b, "level %d%s: %u -> %u vertices, %u -> %u triangles, %d faces refined last level%s", r.level,
-           r.smooth ? " smooth" : " split", (unsigned)m.v.size(), nv, (unsigned)m.t.size() / 3, nt / 3, red,
+  a.bytes = a.verts.size() + a.vlist.size() * 2 + a.tris.size() * 2 + a.props.size() * 4 + a.subs.size();
+  a.trisAdded = nt / 3 - (uint32_t)(m.t.size() / 3);
+  char b[260];
+  snprintf(b, sizeof b, "level %d%s: %u -> %u vertices, %u -> %u triangles, %u KB, %d faces refined last level%s", r.level,
+           r.smooth ? " smooth" : " split", (unsigned)m.v.size(), nv, (unsigned)m.t.size() / 3, nt / 3,
+           (unsigned)((a.bytes + 1023) / 1024), red,
            skipped ? (", " + std::to_string(skipped) + " geosets left out (budget)").c_str() : "");
   a.info = b;
   return true;
@@ -630,6 +635,17 @@ void tick() {
 void restoreAll() {
   for (auto& kv : g_applied) restore(*kv.second);
   g_applied.clear();
+}
+
+std::string totals() {
+  int n = 0;
+  uint64_t tris = 0, bytes = 0;
+  for (auto& kv : g_applied)
+    if (kv.second->active) ++n, tris += kv.second->trisAdded, bytes += kv.second->bytes;
+  char b[160];
+  snprintf(b, sizeof b, "%d model type%s refined, +%llu triangles each drawn copy, %llu KB", n, n == 1 ? "" : "s",
+           (unsigned long long)tris, (unsigned long long)((bytes + 1023) / 1024));
+  return b;
 }
 
 const std::vector<char>* newFlags(uintptr_t shared) {

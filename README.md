@@ -130,7 +130,9 @@ weapons) resize with it.
 
 `[detail:Name]` sections add smooth (Loop) subdivision to matching models: `model=` path parts, `bones=` to refine
 only near those bones (empty = the whole model, as many geosets as fit the client's 16-bit limits), `geosets=`,
-`level=` 0-2, `smooth=` 1/0, `children=` 1/0, `enabled=` 1/0. `general.detail=0` turns them all off.
+`level=` 0-2, `smooth=` 1/0, `children=` 1/0, `enabled=` 1/0. `general.detail=0` turns them all off. The
+Advanced menu's Detail tab edits them, with the bone picker for `bones=` and live stats (triangles added, memory).
+Every character or creature using the same model file shares one mesh, so a rule changes all of them.
 
 `/physics view [unit]` opens a full-screen model viewer with mesh debug lines: wire (yellow = faces made by the
 subdivision), face and vertex normals, flipped faces, open borders, and vertices with too many bone weights. Drag

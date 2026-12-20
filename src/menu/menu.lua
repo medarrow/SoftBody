@@ -253,6 +253,7 @@ function M.Refresh()
   if M.rule then M.editor:Show() else M.editor:Hide() end
   M.UpdateRuleList()
   M.UpdateSizeList()
+  M.UpdateDetailList()
   M.RefreshBones()
   M.UpdateButtons()
   M.UpdateStatus()
@@ -645,8 +646,11 @@ function M.BuildBones()
     local c = CreateFrame("CheckButton", "PhysicsMenuBoneRow" .. i .. "Check", row, "UICheckButtonTemplate")
     c:SetWidth(18) c:SetHeight(18)
     c:SetPoint("LEFT", row, "LEFT", 0, 0)
-    c:SetScript("OnClick", function() M.ToggleBone(this:GetParent().bone, this:GetChecked() and true or false) end)
-    M.tip(c, "In this rule", "Tick to add the bone to the selected rule; untick to take it out.")
+    c:SetScript("OnClick", function()
+      local on = this:GetChecked() and true or false
+      if M.tab == "detail" then M.ToggleDetailBone(this:GetParent().bone, on) else M.ToggleBone(this:GetParent().bone, on) end
+    end)
+    M.tip(c, "In this rule", "Tick to add the bone to the selected rule (Rules tab) or detail rule (Detail tab); untick to take it out.")
     row.check = c
     local t = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     t:SetPoint("LEFT", c, "RIGHT", 2, 0) t:SetWidth(184) t:SetJustifyH("LEFT")
@@ -704,20 +708,28 @@ function M.RefreshBones(keepSlider)
         table.insert(b.list, {tonumber(bone), tonumber(parent), tonumber(verts)})
       end
     end
+    local forDetail = M.tab == "detail"
     local r = M.RuleData()
+    local models = r and r[11]
+    if forDetail then
+      r = M.DetailData()
+      models = r and r[6]
+    end
     if r then
       local match = false
       local lp = string.lower(path)
-      for f in string.gfind(r[11] or "", "[^,]+") do
+      for f in string.gfind(models or "", "[^,]+") do
         f = string.lower(M.trim(f))
         if f == "*" or string.find(lp, f, 1, true) then match = true end
       end
       if not match then b.warn:SetText("Not one of this rule's models, so ticked bones won't move it.") end
     else
-      b.warn:SetText("Select a rule to tick bones into it.")
+      b.warn:SetText(forDetail and "Select a detail rule to tick bones into it." or "Select a rule to tick bones into it.")
     end
   end
   local toks, set = M.RuleBones()
+  local canTick = M.rule
+  if M.tab == "detail" then set, canTick = M.DetailBones(), M.detail end
   local total = table.getn(b.list)
   FauxScrollFrame_Update(b.scroll, total, M.BONEROWS, 19)
   local off = FauxScrollFrame_GetOffset(b.scroll)
@@ -734,7 +746,7 @@ function M.RefreshBones(keepSlider)
       row.text:SetText(t)
       if e[1] == M.pickBone then row.sel:Show() else row.sel:Hide() end
       if set[e[1]] then row.check:SetChecked(1) else row.check:SetChecked(nil) end
-      if M.rule then row.check:Enable() else row.check:Disable() end
+      if canTick then row.check:Enable() else row.check:Disable() end
       row:Show()
     else
       row.bone = nil
@@ -861,6 +873,169 @@ function M.UpdateSizeList()
   if M.scale then M.sizeEditor:Show() else M.sizeEditor:Hide() end
 end
 
+-- ------------------------------------------------------------------ Advanced: Detail (mesh subdivision)
+M.DETAILROWS = 12
+function M.DetailData()
+  if not M.detail then return nil end
+  local r = {P.Detail(M.detail)}
+  if not r[1] then return nil end
+  return r
+end
+
+-- The selected detail rule's bones as a set (bone number -> true).
+function M.DetailBones()
+  local r = M.DetailData()
+  local set = {}
+  if r then
+    for t in string.gfind(r[7] or "", "%d+") do set[tonumber(t)] = true end
+  end
+  return set
+end
+
+function M.ToggleDetailBone(bone, on)
+  if not M.detail then return end
+  local set = M.DetailBones()
+  set[bone] = on or nil
+  local out = {}
+  for b in pairs(set) do table.insert(out, b) end
+  table.sort(out)
+  P.SetDetail(M.detail, "bones", table.concat(out, ","))
+  M.dirty = true
+  M.Refresh()
+end
+
+function M.BuildDetail(p)
+  M.check(p, 10, -10, "Mesh detail rules on", "general.detail")
+  M.button(p, 10, -40, 70, "New", function()
+    local path = M.TestModel()
+    local dir = path and string.gsub(string.lower(path), "[^\\]*$", "") or "*"
+    M.detail = P.AddDetail("New detail rule", dir)
+    M.dirty = true
+    M.Refresh()
+  end, "Add a detail rule for your target's model (or yours): the whole model, level 1, smooth.")
+  M.button(p, 84, -40, 70, "Delete", function()
+    if M.detail then P.DeleteDetail(M.detail) M.detail = nil M.dirty = true M.Refresh() end
+  end, "Delete the selected detail rule.")
+  M.button(p, 158, -40, 52, "View", function() M.Viewer(true, P.UnitModel("target") and "target" or "player") end,
+    "Open the model viewer (/physics view) on your target (or you), with wire lines: yellow faces are new.")
+
+  local sf = CreateFrame("ScrollFrame", "PhysicsMenuDetailScroll", p, "FauxScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -70)
+  sf:SetWidth(200) sf:SetHeight(M.DETAILROWS * 18)
+  sf:SetScript("OnVerticalScroll", function() FauxScrollFrame_OnVerticalScroll(18, M.UpdateDetailList) end)
+  M.detailScroll = sf
+  M.detailRows = {}
+  for i = 1, M.DETAILROWS do
+    local row = CreateFrame("Button", "PhysicsMenuDetailRow" .. i, p)
+    row:SetWidth(200) row:SetHeight(18)
+    row:SetPoint("TOPLEFT", p, "TOPLEFT", 10, -70 - (i - 1) * 18)
+    row:SetFrameLevel(sf:GetFrameLevel() + 2)
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+    local sel = row:CreateTexture(nil, "BACKGROUND")
+    sel:SetAllPoints(row) sel:SetTexture(1, 0.82, 0, 0.2) sel:Hide()
+    row.sel = sel
+    local c = CreateFrame("CheckButton", "PhysicsMenuDetailRow" .. i .. "Check", row, "UICheckButtonTemplate")
+    c:SetWidth(18) c:SetHeight(18)
+    c:SetPoint("LEFT", row, "LEFT", 0, 0)
+    c:SetScript("OnClick", function()
+      local r = this:GetParent().rule
+      if r then P.SetDetail(r, "enabled", this:GetChecked() and "1" or "0") M.dirty = true M.Refresh() end
+    end)
+    row.check = c
+    local t = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    t:SetPoint("LEFT", c, "RIGHT", 2, 0) t:SetWidth(178) t:SetJustifyH("LEFT")
+    row.text = t
+    row:SetScript("OnClick", function() M.detail = this.rule M.Refresh() end)
+    M.detailRows[i] = row
+  end
+  M.detailEmpty = M.label(p, 14, -76, "No detail rules yet. New makes one for your target's model (or yours).",
+    "GameFontDisableSmall")
+  M.detailEmpty:SetWidth(200)
+  M.detailStats = {}
+  M.detailTotals = M.liveLabel(p, 10, -300, "GameFontNormalSmall", function()
+    local one, all = P.DetailInfo("")
+    return "In use: " .. (all or "")
+  end, 210)
+  table.insert(M.detailStats, M.detailTotals)
+  -- rules apply a moment after a change (one model type per quarter second): keep the stats fresh
+  p:SetScript("OnUpdate", function()
+    this.t = (this.t or 0) + arg1
+    if this.t < 0.5 then return end
+    this.t = 0
+    for i = 1, table.getn(M.detailStats) do M.detailStats[i]:Refresh() end
+  end)
+
+  local e = CreateFrame("Frame", nil, p)
+  e:SetPoint("TOPLEFT", p, "TOPLEFT", 246, 0)
+  e:SetWidth(310) e:SetHeight(400)
+  M.detailEditor = e
+  M.edit(e, 50, -12, 246, "Name", function() local r = M.DetailData() return r and r[1] end,
+    function(t) if M.detail then P.SetDetail(M.detail, "name", t) end end, "The rule's name. Press Enter to apply.")
+  M.check(e, 0, -40, "On", nil, "Turn this detail rule on or off.",
+    function(on) if M.detail then P.SetDetail(M.detail, "enabled", on and "1" or "0") M.UpdateDetailList() end end,
+    function() local r = M.DetailData() return r and r[2] end)
+  M.check(e, 70, -40, "Smooth", nil,
+    "On: rounds the shape off (Loop subdivision). Off: only splits the triangles, so the shape stays the same.",
+    function(on) if M.detail then P.SetDetail(M.detail, "smooth", on and "1" or "0") end end,
+    function() local r = M.DetailData() return r and r[4] end)
+  M.check(e, 160, -40, "Bones' children too", nil,
+    "On: faces near the listed bones' child bones are refined too (a whole ponytail from its first bone).",
+    function(on) if M.detail then P.SetDetail(M.detail, "children", on and "1" or "0") end end,
+    function() local r = M.DetailData() return r and r[5] end)
+  M.slider(e, 8, -86, 286, "Level", nil, {step = 1, lowText = "0", highText = "2",
+    help = "How many times each triangle is split in four. 1 = 4x the triangles where it applies, 2 = 16x. 0 = off.",
+    get = function() local r = M.DetailData() return r and r[3], 0, 2 end,
+    set = function(v) if M.detail then P.SetDetail(M.detail, "level", tostring(math.floor(v + 0.5))) end end})
+  M.edit(e, 50, -124, 246, "Models", function() local r = M.DetailData() return r and r[6] end,
+    function(t) if M.detail then P.SetDetail(M.detail, "models", t) end end,
+    "Model paths this rule is for (parts of the path, comma separated). Press Enter to apply.")
+  M.edit(e, 50, -150, 246, "Bones", function() local r = M.DetailData() return r and r[7] end,
+    function(t) if M.detail then P.SetDetail(M.detail, "bones", t) end end,
+    "Refine only faces near these bones (comma separated numbers). Empty = the whole model. The bone picker ticks bones in here. Press Enter to apply.")
+  M.edit(e, 50, -176, 246, "Geosets", function() local r = M.DetailData() return r and r[8] end,
+    function(t) if M.detail then P.SetDetail(M.detail, "geosets", t) end end,
+    "Only these geosets (submesh ids: 0 body, 1-99 hair styles, 401 gloves, 501 boots and so on; the model viewer lists the visible ones). Empty = all. Press Enter to apply.")
+  M.button(e, 4, -206, 100, "Bone picker", function()
+    if M.bones:IsShown() then M.bones:Hide() else M.bones:Show() M.RefreshBones() end
+  end, "Pick the bones to refine around from your target's (or your) skeleton.")
+  local ruleStats = M.liveLabel(e, 4, -238, "GameFontHighlightSmall", function()
+    local r = M.DetailData()
+    if not r then return "" end
+    local first = string.gsub(r[6] or "", ",.*", "")
+    local one = P.DetailInfo(M.trim(first))
+    return "This rule: " .. (one or "")
+  end, 296)
+  table.insert(M.detailStats, ruleStats)
+  M.label(e, 4, -290,
+    "Every character or creature that uses the same model file shares one mesh, so a rule changes all of them, not only nearby ones. More triangles cost drawing time for each one on screen. A model keeps under about 21,800 triangles: whole-model rules refine the body first and leave out geosets that don't fit.",
+    "GameFontDisableSmall"):SetWidth(296)
+end
+
+function M.UpdateDetailList()
+  if not M.detailRows then return end
+  local n = P.Details() or 0
+  FauxScrollFrame_Update(M.detailScroll, n, M.DETAILROWS, 18)
+  local off = FauxScrollFrame_GetOffset(M.detailScroll)
+  for r = 1, M.DETAILROWS do
+    local row = M.detailRows[r]
+    local i = r + off
+    local name, en, level = P.Detail(i)
+    if name and i <= n then
+      row.rule = i
+      row.text:SetText(name .. " |cff808080level " .. level .. "|r")
+      if en then row.check:SetChecked(1) else row.check:SetChecked(nil) end
+      if i == M.detail then row.sel:Show() else row.sel:Hide() end
+      row:Show()
+    else
+      row.rule = nil
+      row:Hide()
+    end
+  end
+  if n == 0 then M.detailEmpty:Show() else M.detailEmpty:Hide() end
+  if M.detail and M.detail > n then M.detail = nil end
+  if M.detail then M.detailEditor:Show() else M.detailEditor:Hide() end
+end
+
 -- ------------------------------------------------------------------ Advanced: Plants, Grass, Performance
 function M.BuildPlants(p)
   M.check(p, 10, -10, "Bushes and plants bend", "general.foliage")
@@ -929,7 +1104,8 @@ function M.ShowTab(name)
   for i = 1, table.getn(M.tabs) do
     if M.tabs[i].page == name then M.tabs[i]:LockHighlight() else M.tabs[i]:UnlockHighlight() end
   end
-  if name ~= "rules" then M.bones:Hide() end
+  if name ~= "rules" and name ~= "detail" then M.bones:Hide() end
+  M.RefreshBones()
 end
 
 function M.Build()
@@ -973,11 +1149,11 @@ function M.Build()
     return p
   end
   M.tabs = {}
-  local tabs = {{"body", "Body"}, {"rules", "Rules"}, {"sizes", "Sizes"}, {"plants", "Plants"}, {"grass", "Grass"},
-                {"perf", "Performance"}}
+  local tabs = {{"body", "Body"}, {"rules", "Rules"}, {"sizes", "Sizes"}, {"detail", "Detail"}, {"plants", "Plants"},
+                {"grass", "Grass"}, {"perf", "Performance"}}
   for i = 1, table.getn(tabs) do
     local key = tabs[i][1]
-    local t = M.button(f, 18 + (i - 1) * 92, -40, 90, tabs[i][2], function() M.ShowTab(key) end)
+    local t = M.button(f, 18 + (i - 1) * 79, -40, 77, tabs[i][2], function() M.ShowTab(key) end)
     t.page = key
     M.tabs[i] = t
   end
@@ -989,6 +1165,7 @@ function M.Build()
   M.BuildGrass(page("grass", -70))
   M.BuildPerformance(page("perf", -70))
   M.BuildSizes(page("sizes", -70))
+  M.BuildDetail(page("detail", -70))
   M.BuildBones()
 
   M.button(f, 18, 16, 80, "Defaults", function() StaticPopup_Show("PHYSICS_DEFAULTS") end,

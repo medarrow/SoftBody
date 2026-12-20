@@ -27,6 +27,11 @@
 //   Physics.Scales() / Scale(i or name) -> name, category, enabled, children, models, bones
 //   Physics.SetScale(i or name, key, value) / AddScale(name, models) -> index / DeleteScale(i or name)
 //   Physics.BoneSize(path, bone [, factor]) -> that bone's size (the bone picker's slider; 1 = normal)
+//   Physics.Details() / Detail(i or name) -> name, enabled, level, smooth, children, models, bones, geosets
+//   Physics.SetDetail(i or name, key, value) / AddDetail(name, models) -> index / DeleteDetail(i or name)
+//   Physics.DetailInfo(filter)    -> the mesh detail applied to that model type
+//   Physics.DebugView(mask, unit) -> report: mesh debug lines (1 wire, 2 face normals, 4 vertex normals, 8 flipped,
+//                                 16 borders, 32 weights over influences; 0 off)
 //   /physics (or /softbody)       -> the config menu (src/menu/menu.lua, embedded as a resource)
 //   Physics.Version
 // Like UnitXP_SP3, SuperWoW and SeasonFX, this turns off the client's "Lua C functions must be inside WoW.exe"
@@ -42,6 +47,7 @@
 #include "models.h"
 #include "softbody.h"
 #include "units.h"
+#include "detail.h"
 
 namespace px::lua {
 
@@ -513,6 +519,91 @@ int __fastcall lMeshRebuild(void* L) {
   return 1;
 }
 
+// Mesh detail rules ([detail:*]): by 1-based index or name
+int detailArg(void* L, int i) {
+  if (pGetTop(L) >= i && pType(L, i) == kTNumber) {
+    int n = (int)pToNumber(L, i) - 1;
+    return n >= 0 && n < (int)cfg::v.details.size() ? n : -1;
+  }
+  std::string name = argStr(L, i);
+  for (size_t r = 0; r < cfg::v.details.size(); ++r)
+    if (_stricmp(cfg::v.details[r].name.c_str(), name.c_str()) == 0) return (int)r;
+  return -1;
+}
+
+int __fastcall lDetails(void* L) {
+  pPushNumber(L, (double)cfg::v.details.size());
+  return 1;
+}
+
+// Physics.Detail(i or name) -> name, enabled, level, smooth, children, models, bones, geosets
+int __fastcall lDetail(void* L) {
+  models::lock();
+  int i = detailArg(L, 1);
+  if (i < 0) {
+    models::unlock();
+    pPushNil(L);
+    return 1;
+  }
+  cfg::DetailRule r = cfg::v.details[i];
+  models::unlock();
+  pPushString(L, r.name.c_str());
+  pPushBoolean(L, r.enabled ? 1 : 0);
+  pPushNumber(L, r.level);
+  pPushBoolean(L, r.smooth ? 1 : 0);
+  pPushBoolean(L, r.children ? 1 : 0);
+  pPushString(L, cfg::joinList(r.models).c_str());
+  pPushString(L, cfg::joinInts(r.bones).c_str());
+  pPushString(L, cfg::joinInts(r.geosets).c_str());
+  return 8;
+}
+
+int __fastcall lSetDetail(void* L) {
+  models::lock();
+  int i = detailArg(L, 1);
+  bool ok = i >= 0 && cfg::setDetail(i, argStr(L, 2), argStr(L, 3));
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+int __fastcall lAddDetail(void* L) {
+  models::lock();
+  int i = cfg::addDetail(argStr(L, 1), argStr(L, 2));
+  models::unlock();
+  pPushNumber(L, i + 1);
+  return 1;
+}
+
+int __fastcall lDeleteDetail(void* L) {
+  models::lock();
+  int i = detailArg(L, 1);
+  bool ok = cfg::deleteDetail(i);
+  models::unlock();
+  if (ok)
+    pPushBoolean(L, 1);
+  else
+    pPushNil(L);
+  return 1;
+}
+
+// Physics.DetailInfo(filter) -> what mesh detail is applied to the first matching model type
+int __fastcall lDetailInfo(void* L) {
+  pPushString(L, detail::report(argStr(L, 1)).c_str());
+  return 1;
+}
+
+// Physics.DebugView(mask, unit) -> report. mask: 1 wire, 2 face normals, 4 vertex normals, 8 flipped, 16 borders,
+// 32 weights over the submesh influence count; 0 = off. unit defaults to the last one (first: "target").
+int __fastcall lDebugView(void* L) {
+  if (pGetTop(L) >= 1) detail::setView((int)pToNumber(L, 1), pGetTop(L) >= 2 ? argStr(L, 2) : std::string());
+  pPushString(L, detail::viewReport().c_str());
+  return 1;
+}
+
 int __fastcall lBones(void* L) {
   std::string path, list;
   int n = 0;
@@ -533,6 +624,8 @@ const LuaReg kFunctions[] = {
     {"KeyInfo", &lKeyInfo}, {"Snapshot", &lSnapshot}, {"Restore", &lRestore}, {"UnitModel", &lUnitModel},
     {"Scales", &lScales}, {"Scale", &lScale}, {"SetScale", &lSetScale}, {"AddScale", &lAddScale},
     {"DeleteScale", &lDeleteScale}, {"BoneSize", &lBoneSize}, {"MeshInfo", &lMeshInfo}, {"MeshRebuild", &lMeshRebuild},
+    {"Details", &lDetails}, {"Detail", &lDetail}, {"SetDetail", &lSetDetail}, {"AddDetail", &lAddDetail},
+    {"DeleteDetail", &lDeleteDetail}, {"DetailInfo", &lDetailInfo}, {"DebugView", &lDebugView},
     {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},
@@ -571,6 +664,7 @@ void __fastcall hkTick(void* self, void* edx) {
   oTick(self, edx);
   ensureRegistered();
   units::tick();
+  detail::tick();
   if (g_registeredIn && g_menuIn != g_registeredIn) {  // once per Lua state (a /reload makes a new one)
     g_menuIn = g_registeredIn;
     const std::string& m = menuScript();

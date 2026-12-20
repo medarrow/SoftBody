@@ -163,6 +163,15 @@ bool modelAt(uintptr_t addr) {
 
 }  // namespace
 
+uintptr_t modelPtr(const char* unitToken) {
+  int off = (int)cfg::v.unitModelOffset;
+  if (off <= 0) return 0;
+  uintptr_t o = unitPtr(pGuidFromName(unitToken));
+  if (!validPtr(o)) return 0;
+  uintptr_t m = rd<uintptr_t>(o + off);
+  return modelAt(o + off) ? m : 0;
+}
+
 std::string modelPath(const char* unitToken) {
   char b[260] = {0};
   return pathSafe(unitToken, b, sizeof b) ? std::string(b) : std::string();

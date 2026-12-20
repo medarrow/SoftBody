@@ -132,6 +132,7 @@ void process(uintptr_t model) {
     buildType(t, shared, hdr);
   }
   if (t.boneCount == 0) return;
+  t.lastSeen = GetTickCount();
 
   g_lastScene = scene;
   const float* view = reinterpret_cast<const float*>(scene + m2::SceneView);
@@ -536,6 +537,15 @@ int meshSafe(uintptr_t shared, uintptr_t hdr, char* out, size_t n) {
   }
 }
 }  // namespace
+
+void typeList(std::vector<TypeRef>& out) {
+  lock();
+  out.clear();
+  for (auto& kv : g_types)
+    if (kv.second.hdr && kv.second.boneCount > 0)
+      out.push_back(TypeRef{kv.first, kv.second.hdr, kv.second.path, kv.second.parent, kv.second.lastSeen});
+  unlock();
+}
 
 std::string meshInfo(const std::string& filter) {
   std::string f = cfg::normPath(filter);

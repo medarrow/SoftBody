@@ -12,6 +12,7 @@
 #include "foliage.h"
 #include "grass.h"
 #include "models.h"
+#include "detail.h"
 #include "sizes.h"
 #include "softbody.h"
 
@@ -59,6 +60,7 @@ void start() {
   px::models::installHooks();
   px::grass::installHooks();
   px::lua::installHooks();
+  px::detail::installHooks();
   if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
     PX_LOG("startup: hooks could not be enabled");
     return;
@@ -69,6 +71,7 @@ void start() {
 
 void stop() {
   if (!g_installed) return;
+  px::detail::restoreAll();  // our meshes live in this DLL's memory
   MH_DisableHook(MH_ALL_HOOKS);
   MH_Uninitialize();
   g_installed = false;

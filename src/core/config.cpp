@@ -24,6 +24,7 @@ const Key kBaseKeys[] = {
     {"general.foliage", 1, 0, 1, "1 = bushes, grass and other plants bend away from characters and sway", 0},
     {"general.grass", 1, 0, 1, "1 = ground clutter (grass, small flowers) bends away from characters walking through it", 0},
     {"general.sizes", 1, 0, 1, "1 = [scale:*] size rules make bones bigger or smaller (only on your screen)", 0},
+    {"general.detail", 1, 0, 1, "1 = [detail:*] rules add mesh detail (smooth subdivision) to matching models", 0},
     {"general.distance", 60, 5, 300, "yards from the camera beyond which nothing is simulated", 0},
     {"general.timeScale", 1, 0, 4, "speed of the simulation (1 = real time)", 0},
     {"who.self", 1, 0, 1, "1 = jiggle rules on your own character (and your pet)", 0},
@@ -190,6 +191,7 @@ void refresh() {
   v.bounce = val("general.bounce");
   v.maxModels = (int)val("general.maxModels");
   v.sizes = val("general.sizes") != 0;
+  v.detail = val("general.detail") != 0;
   v.unitModelOffset = val("debug.unitModelOffset");
   int who = (val("who.self") != 0 ? 1 : 0) | (val("who.group") != 0 ? 2 : 0) | (val("who.players") != 0 ? 4 : 0) |
             (val("who.npcs") != 0 ? 8 : 0);
@@ -377,6 +379,34 @@ std::vector<Rule> defaultRules() {
   return r;
 }
 
+std::vector<int> intList(const std::string& value) {
+  std::vector<int> out;
+  for (const std::string& t : splitList(value))
+    if (!t.empty() && isdigit((unsigned char)t[0])) out.push_back(atoi(t.c_str()));
+  return out;
+}
+
+void setDetailKey(DetailRule& r, const std::string& key, const std::string& value) {
+  std::string k = key;
+  std::transform(k.begin(), k.end(), k.begin(), ::tolower);
+  double f = atof(value.c_str());
+  if (k == "model" || k == "models") {
+    r.models = splitList(value);
+  } else if (k == "bones") {
+    r.bones = intList(value);
+  } else if (k == "geosets") {
+    r.geosets = intList(value);
+  } else if (k == "level") {
+    r.level = std::min(2, std::max(0, (int)f));
+  } else if (k == "smooth") {
+    r.smooth = f != 0;
+  } else if (k == "children") {
+    r.children = f != 0;
+  } else if (k == "enabled") {
+    r.enabled = f != 0;
+  }
+}
+
 float clampSize(float f) { return std::min(2.0f, std::max(0.5f, f)); }
 
 void setScaleKey(ScaleRule& r, const std::string& key, const std::string& value) {
@@ -490,6 +520,40 @@ bool setScale(int i, const std::string& key, const std::string& value) {
   } else {
     setScaleKey(v.scales[i], key, value);
   }
+  refresh();
+  return true;
+}
+
+std::string joinInts(const std::vector<int>& l) {
+  std::string s;
+  for (size_t i = 0; i < l.size(); ++i) s += (i ? "," : "") + std::to_string(l[i]);
+  return s;
+}
+
+bool setDetail(int i, const std::string& key, const std::string& value) {
+  if (i < 0 || i >= (int)v.details.size()) return false;
+  if (_stricmp(key.c_str(), "name") == 0) {
+    if (trim(value).empty()) return false;
+    v.details[i].name = trim(value);
+  } else {
+    setDetailKey(v.details[i], key, value);
+  }
+  refresh();
+  return true;
+}
+
+int addDetail(const std::string& name, const std::string& models) {
+  DetailRule r;
+  r.name = trim(name).empty() ? "Detail" : trim(name);
+  r.models = splitList(models);
+  v.details.push_back(r);
+  refresh();
+  return (int)v.details.size() - 1;
+}
+
+bool deleteDetail(int i) {
+  if (i < 0 || i >= (int)v.details.size()) return false;
+  v.details.erase(v.details.begin() + i);
   refresh();
   return true;
 }
@@ -619,6 +683,7 @@ void resetDefaults() {
   v.battlegrounds = splitList(kDefaultBattlegrounds);
   v.rules = defaultRules();
   v.scales.clear();
+  v.details.clear();
   refresh();
 }
 
@@ -631,6 +696,8 @@ bool parse(const std::string& path) {
   bool sawRules = false;
   std::vector<ScaleRule> scales;
   ScaleRule* curScale = nullptr;
+  std::vector<DetailRule> details;
+  DetailRule* curDetail = nullptr;
   std::vector<Preset> presets;
   bool sawPresets = false;
   std::vector<Preset> profiles = defaultProfiles();
@@ -648,11 +715,16 @@ bool parse(const std::string& path) {
       cur = nullptr;
       curPreset = nullptr;
       curScale = nullptr;
+      curDetail = nullptr;
       std::string low = section;
       std::transform(low.begin(), low.end(), low.begin(), ::tolower);
       size_t c = section.find_first_of(":. ");
       std::string name = c == std::string::npos ? section : trim(section.substr(c + 1));
-      if (low.rfind("scale", 0) == 0) {
+      if (low.rfind("detail:", 0) == 0) {
+        details.emplace_back();
+        curDetail = &details.back();
+        curDetail->name = name;
+      } else if (low.rfind("scale", 0) == 0) {
         scales.emplace_back();
         curScale = &scales.back();
         curScale->name = name;
@@ -683,6 +755,10 @@ bool parse(const std::string& path) {
     if (sc != std::string::npos) value = trim(value.substr(0, sc));
     if (cur) {
       setRuleKey(*cur, key, value);
+      continue;
+    }
+    if (curDetail) {
+      setDetailKey(*curDetail, key, value);
       continue;
     }
     if (curScale) {
@@ -726,6 +802,7 @@ bool parse(const std::string& path) {
   }
   if (sawRules) v.rules = rules;
   v.scales = scales;
+  v.details = details;
   if (sawPresets) v.userPresets = presets;
   v.profiles = profiles;
   v.activeProfile.clear();
@@ -813,6 +890,15 @@ bool save() {
     fprintf(f, "\r\n[scale:%s]\r\ncategory=%s\r\nmodel=%s\r\nbones=%s\r\nchildren=%d\r\nenabled=%d\r\n", r.name.c_str(),
             categoryName(r.category), joinList(r.models).c_str(), scaleBones(r).c_str(), r.children ? 1 : 0,
             r.enabled ? 1 : 0);
+  }
+  fprintf(f,
+          "\r\n; Mesh detail rules: [detail:AnyName] sections. model = path substrings as above; bones = bone numbers\r\n"
+          "; to refine around (empty = the whole model, as many geosets as fit); geosets = submesh ids (empty = all);\r\n"
+          "; level 0..2; smooth 1/0 (0 = split only); children 1/0 (the bones' descendants count); enabled 1/0.\r\n");
+  for (const DetailRule& r : v.details) {
+    fprintf(f, "\r\n[detail:%s]\r\nmodel=%s\r\nbones=%s\r\ngeosets=%s\r\nlevel=%d\r\nsmooth=%d\r\nchildren=%d\r\nenabled=%d\r\n",
+            r.name.c_str(), joinList(r.models).c_str(), joinInts(r.bones).c_str(), joinInts(r.geosets).c_str(), r.level,
+            r.smooth ? 1 : 0, r.children ? 1 : 0, r.enabled ? 1 : 0);
   }
   fprintf(f, "\r\n; Performance profiles: the values each one sets. Changes made while a profile is active are kept in it.\r\n");
   for (const Preset& p : v.profiles) {

@@ -4,6 +4,8 @@
 // and characters, per-instance timing) and hands each model to the modules that registered a handler.
 #pragma once
 
+#include <windows.h>
+
 #include <cstdint>
 #include <string>
 #include <unordered_set>
@@ -32,7 +34,17 @@ struct TypeInfo {
   std::vector<int16_t> parent;
   std::vector<V3> pivot;
   bool logged = false;
+  DWORD lastSeen = 0;        // GetTickCount() of its last Animate
 };
+
+// A copy of a live model type's identity, for main-thread work outside the model pass.
+struct TypeRef {
+  uintptr_t shared, hdr;
+  std::string path;
+  std::vector<int16_t> parent;
+  DWORD lastSeen;
+};
+void typeList(std::vector<TypeRef>& out);  // takes lock()
 
 // Characters and creatures near the camera in a scene (world positions, yards).
 struct Pusher {

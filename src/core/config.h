@@ -70,6 +70,18 @@ struct ScaleRule {
   bool enabled = true;
 };
 
+// One mesh detail rule ([detail:Name]): smooth subdivision of matching models, whole or near chosen bones.
+struct DetailRule {
+  std::string name;
+  std::vector<std::string> models;  // as Rule::models
+  std::vector<int> bones;           // empty = the whole model (as many geosets as fit)
+  std::vector<int> geosets;         // submesh ids to refine; empty = all
+  int level = 1;                    // 0..2
+  bool smooth = true;               // false = split triangles only (shape unchanged)
+  bool children = true;             // the bones' descendants count too
+  bool enabled = true;
+};
+
 struct Values {
   bool enabled;
   bool characters;   // jiggle rules
@@ -100,6 +112,8 @@ struct Values {
   std::vector<Rule> rules;
   std::vector<ScaleRule> scales;    // [scale:*] sections
   bool sizes = true;                // general.sizes
+  std::vector<DetailRule> details;  // [detail:*] sections
+  bool detail = true;               // general.detail
 };
 
 extern Values v;
@@ -131,6 +145,12 @@ bool deleteScale(int i);
 // Bone picker helper: the size of `bone` in the model whose path is `path`, from the rule named
 // "Sizes <file>" (created when needed, for the model's folder). factor < 0 only reads it; 1 removes the bone.
 float boneSize(const std::string& path, int bone, float factor);
+
+// Mesh detail rules
+std::string joinInts(const std::vector<int>& l);
+bool setDetail(int i, const std::string& key, const std::string& value);  // keys as in the ini, or name
+int addDetail(const std::string& name, const std::string& models);        // returns its index
+bool deleteDetail(int i);
 std::string joinList(const std::vector<std::string>& l);
 
 // Presets

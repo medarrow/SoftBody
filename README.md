@@ -16,7 +16,8 @@ loaded through the VanillaFixes `dlls.txt`.
   characters walking through it and wobbles back.
 
 Settings live in `Physics.ini` next to WoW.exe. On first start it is copied from `SoftBody.ini` if that exists,
-otherwise written with defaults. The log is `Physics.log`. physics.dll turns itself off if SoftBody.dll is
+otherwise written with defaults. No log is written unless something goes wrong; set `debug.log=1` for a full
+`Physics.log`. physics.dll turns itself off if SoftBody.dll is
 loaded too; `deploy.cmd` takes SoftBody.dll out of `dlls.txt`.
 
 ## Source layout
@@ -166,7 +167,7 @@ your party and raid (and their pets), other players, and NPCs and creatures. Eac
 unit (character previews in the UI, for example) always jiggle. A few times a second the DLL walks the visible
 units (ClntObjMgrEnumVisibleObjects 0x468380, ClntObjMgrObjectPtr 0x468460, GetGUIDFromName 0x515970 for the
 party, raid and pet tokens) and reads each unit's CM2Model pointer at CGUnit_C+0xD8 (`debug.unitModelOffset`,
-found with `Physics.FindModelOffset()`). `Physics.Who()` counts the models per class.
+found with `Physics.FindModelOffset()` in dev builds). `Physics.Who()` counts the models per class.
 
 ## Performance profiles
 
@@ -202,8 +203,8 @@ DeletePreset and Bones.
 | `Physics.Status()` | enabled, modelTypes, instances, jiggleModels, jiggleBones, plantsBent, pushers, simUsPerSecond, pathOffset, grassRefillsPerSec, grassTuftUpdatesPerSec, grassChunks, grassTuftsMoving |
 | `Physics.Dump(filter)` / `Models(filter)` | bones / model paths to the log |
 | `Physics.Poke(filter, bone, x, y, z)` | kick a bone (world yards/s) |
-| `Physics.FakePush(x, y, z [, seconds [, radius]])` | a virtual character that pushes plants and grass |
-| `Physics.GrassChunks([x, y, z])` | chunk count and the nearest grass chunk |
+| `Physics.FakePush(x, y, z [, seconds [, radius]])` (dev builds) | a virtual character that pushes plants and grass |
+| `Physics.GrassChunks([x, y, z])` (dev builds) | chunk count and the nearest grass chunk |
 
 ## How it works
 

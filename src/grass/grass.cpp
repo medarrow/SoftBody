@@ -35,8 +35,6 @@ GeomFn oFill = nullptr, oRender = nullptr;
 typedef void(__fastcall* ChunkFn)(void* self, void* edx, int a);
 ChunkFn oChunk = nullptr;
 uintptr_t g_chunk = 0;  // the chunk whose grass is being drawn (main thread)
-bool g_dumped = false;
-int g_logged = 0;
 
 struct Tuft {
   float bx = 0, by = 0, vx = 0, vy = 0;
@@ -70,16 +68,6 @@ bool nearAny(const GeomInfo& g, float r) {
       return true;
   }
   return false;
-}
-
-void dumpChunk(uintptr_t c) {
-  __try {
-    for (int o = 0; o < 0x140; o += 16) {
-      const float* f = reinterpret_cast<const float*>(c + o);
-      PX_LOG("chunk %p +%03X: %12.3f %12.3f %12.3f %12.3f", (void*)c, o, f[0], f[1], f[2], f[3]);
-    }
-  } __except (EXCEPTION_EXECUTE_HANDLER) {
-  }
 }
 
 void __fastcall hkChunk(void* self, void* edx, int a) {
@@ -217,7 +205,7 @@ void __fastcall hkFill(void* self, void* edx) {
   int bad = fillSafe(reinterpret_cast<uintptr_t>(self));
   models::unlock();
   if (bad) {
-    if (g_faults++ < 5) PX_LOG("grass: fault in Fill for %p - using the game's own Fill from now on", self);
+    if (g_faults++ < 5) PX_LOG_ALWAYS("grass: fault in Fill for %p - using the game's own Fill from now on", self);
     g_disabled = true;
     oFill(self, edx);  // the buffer may still be locked; the game's fill locks again (same as a lost device)
   }
@@ -232,31 +220,15 @@ void __fastcall hkRender(void* self, void* edx) {
     bool refill = false;
     {
       uintptr_t dev = rd<uintptr_t>(0xC0ED38);
-      V3 cam{};
-      models::worldCamera(cam);
       if (validPtr(dev)) {
         auto top = [dev](int t) {
           uintptr_t st = dev + 0xFD0 + (uintptr_t)t * 0x118;
           uint32_t d = rd<uint32_t>(st);
           return reinterpret_cast<const float*>(st + 8 + (d > 3 ? 3 : d) * 64);
         };
-        if (!g_dumped) {
-          g_dumped = true;
-          PX_LOG("grass: camera %.2f %.2f %.2f", cam.x, cam.y, cam.z);
-          for (int t = 0; t < 12; ++t) {
-            const float* m = top(t);
-            PX_LOG("grass: xform %d depth %u  row0 %.3f %.3f %.3f  t %.3f %.3f %.3f", t, rd<uint32_t>(dev + 0xFD0 + t * 0x118),
-                   m[0], m[1], m[2], m[12], m[13], m[14]);
-          }
-        }
         // CWorld's chunk loop (0x68151B) sets Gx transform 8 to translation(chunk+0x6C - camera at 0xC7CF20)
         const float* m = top(cfg::v.grassXform & 15);
         V3 o{m[12], m[13], m[14]};
-        if (g_logged < 2) {
-          ++g_logged;
-          PX_LOG("grass: xform %d t %.2f %.2f %.2f, camera global %.2f %.2f %.2f", cfg::v.grassXform & 15, m[12], m[13], m[14],
-                 rd<float>(0xC7CF20), rd<float>(0xC7CF24), rd<float>(0xC7CF28));
-        }
         if (cfg::v.grassCamRel) o = o + rd<V3>(0xC7CF20);
         if (it == g_geoms.end()) it = g_geoms.emplace(geom, GeomInfo()).first, it->second.active = true;
         it->second.origin = o;
@@ -295,7 +267,7 @@ bool installHooks() {
                           reinterpret_cast<void**>(&oRender)) == MH_OK &&
             MH_CreateHook(reinterpret_cast<void*>(kChunkRender), reinterpret_cast<void*>(&hkChunk),
                           reinterpret_cast<void**>(&oChunk)) == MH_OK;
-  PX_LOG("grass: detail doodad hooks %s", ok ? "created" : "FAILED");
+  (ok ? logf : logAlways)("grass: detail doodad hooks %s", ok ? "created" : "FAILED");
   return ok;
 }
 

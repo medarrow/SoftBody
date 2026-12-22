@@ -52,8 +52,8 @@ const Key kBaseKeys[] = {
     {"menu.advanced", 0, 0, 1, "1 = the menu opens in Advanced mode", 0},
     {"debug.grassXform", 8, 0, 15, "Gx transform stack holding a grass chunk's (camera-relative) world matrix", 0},
     {"debug.grassCamRel", 1, 0, 1, "1 = that matrix is relative to the camera", 0},
-    {"debug.unitModelOffset", 0xD8, 0, 8192, "CGUnit_C offset of the unit's CM2Model pointer (found with Physics.FindModelOffset); 0 = off", 0},
-    {"debug.log", 0, 0, 1, "1 = log every model seen for the first time to Physics.log", 0},
+    {"debug.unitModelOffset", 0xD8, 0, 8192, "CGUnit_C offset of the unit's CM2Model pointer (found with Physics.FindModelOffset in dev builds); 0 = off", 0},
+    {"debug.log", 0, 0, 1, "1 = write a full log to Physics.log (startup, profiles, every model seen for the first time); 0 = only problems", 0},
 };
 
 const char* kCatNames[kCategories] = {"chest", "belly", "hair", "ears", "tail", "cloth", "other"};
@@ -188,6 +188,7 @@ void refresh() {
   v.folMaxHeight = val("foliage.maxHeight");
   v.folPlayerOnly = val("foliage.playerOnly") != 0;
   v.debugLog = val("debug.log") != 0;
+  logVerbose(v.debugLog);
   v.bounce = val("general.bounce");
   v.maxModels = (int)val("general.maxModels");
   v.sizes = val("general.sizes") != 0;

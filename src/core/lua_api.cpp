@@ -18,7 +18,7 @@
 //   Physics.Bones("humanfemale")  -> path, boneCount, "bone:parent:vertices,..." (for the bone picker)
 //   Physics.Nearest()             -> model path of the character nearest the camera (usually the player)
 //   Physics.Who()                 -> units seen, models of: you, your group, other players, NPCs
-//   Physics.FindModelOffset()     -> (debug) the unit -> model pointer offset, with a report
+//   Physics.FindModelOffset()     -> (dev builds) the unit -> model pointer offset, with a report
 //   Physics.Profile([name|"Auto"]) -> sets the performance profile, or returns mode, active profile, zone report
 //   Physics.Profiles()            -> Raid, Normal, City
 //   Physics.KeyInfo(key)          -> value, min, max, default, description
@@ -49,10 +49,12 @@
 #include "units.h"
 #include "detail.h"
 
+#ifdef PX_DEV
 namespace px::probe {
 std::string start(int seconds);  // probe.cpp
 std::string water(float amp);
 }
+#endif
 
 namespace px::lua {
 
@@ -93,20 +95,16 @@ constexpr int kTNil = 0, kTNumber = 3, kTString = 4;
 void* g_registeredIn = nullptr;
 void* g_menuIn = nullptr;
 
-// The menu's Lua (src/menu/menu.lua), embedded as the MENU_LUA RCDATA resource.
-const std::string& menuScript() {
-  static std::string s;
-  static bool loaded = false;
-  if (loaded) return s;
-  loaded = true;
+// An embedded Lua script (RCDATA resource): MENU_LUA (src/menu/menu.lua) or VIEWER_LUA (src/menu/viewer.lua).
+std::string script(const char* name) {
   HMODULE self = nullptr;
   GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                     reinterpret_cast<LPCSTR>(&menuScript), &self);
-  HRSRC r = FindResourceA(self, "MENU_LUA", MAKEINTRESOURCEA(10));  // RT_RCDATA
+                     reinterpret_cast<LPCSTR>(&script), &self);
+  HRSRC r = FindResourceA(self, name, MAKEINTRESOURCEA(10));  // RT_RCDATA
   HGLOBAL g = r ? LoadResource(self, r) : nullptr;
   const char* p = g ? static_cast<const char*>(LockResource(g)) : nullptr;
-  if (p) s.assign(p, SizeofResource(self, r));
-  PX_LOG("lua: menu script %u bytes", (unsigned)s.size());
+  std::string s = p ? std::string(p, SizeofResource(self, r)) : std::string();
+  (p ? logf : logAlways)("lua: script %s, %u bytes", name, (unsigned)s.size());
   return s;
 }
 
@@ -610,6 +608,14 @@ int __fastcall lDebugView(void* L) {
   return 1;
 }
 
+// Physics.LoadViewer(): runs the model viewer's Lua (the menu calls it the first time the viewer opens)
+int __fastcall lLoadViewer(void* L) {
+  const std::string m = script("VIEWER_LUA");
+  if (!m.empty()) pExecute(m.c_str(), "physics.dll viewer");
+  return 0;
+}
+
+#ifdef PX_DEV
 // Physics.Probe(seconds): research probe for liquid rendering (probe.cpp); report in Physics.log
 int __fastcall lProbe(void* L) {
   pPushString(L, probe::start(pGetTop(L) >= 1 ? (int)pToNumber(L, 1) : 3).c_str());
@@ -622,6 +628,8 @@ int __fastcall lWaterTest(void* L) {
   pPushString(L, probe::water(pGetTop(L) >= 1 ? (float)pToNumber(L, 1) : 0.0f).c_str());
   return 1;
 }
+
+#endif  // PX_DEV
 
 int __fastcall lBones(void* L) {
   std::string path, list;
@@ -639,13 +647,16 @@ int __fastcall lBones(void* L) {
 const LuaReg kFunctions[] = {
     {"Categories", &lCategories}, {"Rules", &lRules}, {"Rule", &lRule}, {"SetRule", &lSetRule},
     {"Presets", &lPresets}, {"Preset", &lPreset}, {"SavePreset", &lSavePreset}, {"DeletePreset", &lDeletePreset},
-    {"Bones", &lBones}, {"Nearest", &lNearest}, {"FindModelOffset", &lFindModelOffset}, {"Who", &lWho}, {"Context", &lContext}, {"Profile", &lProfile}, {"Profiles", &lProfiles},
+    {"Bones", &lBones}, {"Nearest", &lNearest}, {"Who", &lWho}, {"Context", &lContext}, {"Profile", &lProfile}, {"Profiles", &lProfiles},
     {"KeyInfo", &lKeyInfo}, {"Snapshot", &lSnapshot}, {"Restore", &lRestore}, {"UnitModel", &lUnitModel},
     {"Scales", &lScales}, {"Scale", &lScale}, {"SetScale", &lSetScale}, {"AddScale", &lAddScale},
-    {"DeleteScale", &lDeleteScale}, {"BoneSize", &lBoneSize}, {"MeshInfo", &lMeshInfo}, {"MeshRebuild", &lMeshRebuild},
+    {"DeleteScale", &lDeleteScale}, {"BoneSize", &lBoneSize},
     {"Details", &lDetails}, {"Detail", &lDetail}, {"SetDetail", &lSetDetail}, {"AddDetail", &lAddDetail},
-    {"DeleteDetail", &lDeleteDetail}, {"DetailInfo", &lDetailInfo}, {"DebugView", &lDebugView}, {"Probe", &lProbe}, {"WaterTest", &lWaterTest},
-    {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
+    {"DeleteDetail", &lDeleteDetail}, {"DetailInfo", &lDetailInfo}, {"DebugView", &lDebugView}, {"LoadViewer", &lLoadViewer},
+#ifdef PX_DEV
+    {"Probe", &lProbe}, {"WaterTest", &lWaterTest}, {"FakePush", &lFakePush}, {"GrassChunks", &lGrassChunks},
+    {"FindModelOffset", &lFindModelOffset}, {"MeshInfo", &lMeshInfo}, {"MeshRebuild", &lMeshRebuild},
+#endif
     {"Get", &lGet},       {"Set", &lSet},       {"Save", &lSave},     {"Reload", &lReload}, {"Defaults", &lDefaults},
     {"Keys", &lKeys},     {"Status", &lStatus}, {"Dump", &lDump},     {"Models", &lModels}, {"Poke", &lPoke},
     {nullptr, nullptr},
@@ -686,7 +697,7 @@ void __fastcall hkTick(void* self, void* edx) {
   detail::tick();
   if (g_registeredIn && g_menuIn != g_registeredIn) {  // once per Lua state (a /reload makes a new one)
     g_menuIn = g_registeredIn;
-    const std::string& m = menuScript();
+    const std::string m = script("MENU_LUA");
     if (!m.empty()) pExecute(m.c_str(), "physics.dll menu");
   }
   // every 2 s: report the zone so Auto can pick a performance profile
@@ -707,7 +718,7 @@ bool installHooks() {
                           reinterpret_cast<void**>(&oCheck)) == MH_OK;
   ok = ok && MH_CreateHook(reinterpret_cast<void*>(addr::WeatherUpdate), reinterpret_cast<void*>(&hkTick),
                            reinterpret_cast<void**>(&oTick)) == MH_OK;
-  PX_LOG("lua: hooks %s", ok ? "created" : "FAILED (the Lua API stays off)");
+  (ok ? logf : logAlways)("lua: hooks %s", ok ? "created" : "FAILED (the Lua API stays off)");
   return ok;
 }
 

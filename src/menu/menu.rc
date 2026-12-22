@@ -1,1 +1,2 @@
 MENU_LUA RCDATA "menu.lua"
+VIEWER_LUA RCDATA "viewer.lua"

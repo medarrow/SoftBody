@@ -401,16 +401,27 @@ void __fastcall hkSceneDraw(void* self, void* edx, int pass) {
 
 }  // namespace
 
-bool installHooks() {
-  bool ok = MH_CreateHook(reinterpret_cast<void*>(SceneDrawAddr), reinterpret_cast<void*>(&hkSceneDraw),
-                          reinterpret_cast<void**>(&oSceneDraw)) == MH_OK;
-  PX_LOG("detail: debug view hook %s", ok ? "created" : "FAILED");
+// Installed the first time a view is turned on; most sessions never need it.
+namespace {
+bool ensureHook() {
+  static bool tried = false, ok = false;
+  if (tried) return ok;
+  tried = true;
+  ok = MH_CreateHook(reinterpret_cast<void*>(SceneDrawAddr), reinterpret_cast<void*>(&hkSceneDraw),
+                          reinterpret_cast<void**>(&oSceneDraw)) == MH_OK &&
+       MH_EnableHook(reinterpret_cast<void*>(SceneDrawAddr)) == MH_OK;
+  (ok ? logf : logAlways)("detail: debug view hook %s", ok ? "created" : "FAILED");
   return ok;
 }
+}  // namespace
 
 void setView(int mask, const std::string& unit) {
-  g_mask = mask;
   if (!unit.empty()) g_unit = unit;
+  if (mask && !ensureHook()) {
+    g_report = "the debug view could not be hooked";
+    return;
+  }
+  g_mask = mask;
   if (!mask) g_report = "off";
 }
 

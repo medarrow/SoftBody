@@ -102,7 +102,7 @@ void tick() {
   if (now - g_last < 250) return;
   g_last = now;
   static int faults = 0;
-  if (refreshSafe() && faults++ < 5) PX_LOG("units: fault while reading the object manager");
+  if (refreshSafe() && faults++ < 5) PX_LOG_ALWAYS("units: fault while reading the object manager");
 }
 
 uint8_t whoOf(uintptr_t model) {
@@ -239,7 +239,7 @@ std::string findModelOffset(int& bestOffset) {
     }
   snprintf(b, sizeof b, " of %d units", su);
   rep += b;
-  PX_LOG("units: model pointer offsets %s", rep.c_str());
+  PX_LOG_ALWAYS("units: model pointer offsets %s", rep.c_str());
   return rep;
 }
 

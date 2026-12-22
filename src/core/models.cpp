@@ -236,7 +236,7 @@ void __fastcall hkAnimate(void* self, void* edx, void* parent, void* scale, void
   LARGE_INTEGER a, b;
   QueryPerformanceCounter(&a);
   EnterCriticalSection(&g_cs);
-  if (filterSafe(m) && g_faults++ < 20) PX_LOG("fault while simulating model %p", self);
+  if (filterSafe(m) && g_faults++ < 20) PX_LOG_ALWAYS("fault while simulating model %p", self);
   prune();
   QueryPerformanceCounter(&b);
   s_ticks += b.QuadPart - a.QuadPart;
@@ -341,7 +341,7 @@ bool installHooks() {
   if (!g_csInit) InitializeCriticalSectionAndSpinCount(&g_cs, 4000), g_csInit = true;
   bool ok = MH_CreateHook(reinterpret_cast<void*>(addr::M2ModelAnimate), reinterpret_cast<void*>(&hkAnimate),
                           reinterpret_cast<void**>(&oAnimate)) == MH_OK;
-  PX_LOG("models: CM2Model::Animate hook %s, %d modules", ok ? "created" : "FAILED", (int)g_handlers.size());
+  (ok ? logf : logAlways)("models: CM2Model::Animate hook %s, %d modules", ok ? "created" : "FAILED", (int)g_handlers.size());
   return ok;
 }
 
@@ -374,12 +374,12 @@ namespace {
 
 void dumpHeader(uintptr_t hdr) {
   __try {
-    PX_LOG("  header %p:", (void*)hdr);
+    PX_LOG_ALWAYS("  header %p:", (void*)hdr);
     for (int o = 0; o < 0x60; o += 16)
-      PX_LOG("  +%02X: %08X %08X %08X %08X", o, rd<uint32_t>(hdr + o), rd<uint32_t>(hdr + o + 4), rd<uint32_t>(hdr + o + 8),
+      PX_LOG_ALWAYS("  +%02X: %08X %08X %08X %08X", o, rd<uint32_t>(hdr + o), rd<uint32_t>(hdr + o + 4), rd<uint32_t>(hdr + o + 8),
              rd<uint32_t>(hdr + o + 12));
   } __except (EXCEPTION_EXECUTE_HANDLER) {
-    PX_LOG("  (fault reading header %p)", (void*)hdr);
+    PX_LOG_ALWAYS("  (fault reading header %p)", (void*)hdr);
   }
 }
 
@@ -394,7 +394,7 @@ int dumpBonesInner(const TypeInfo& t) {
     for (uint32_t k = 0; k < nKey && k < 256; ++k)
       if (rd<int16_t>(keys + k * 2) == i) keyAt = (int)k;
     V3 pv = rd<V3>(b + m2::BonePivot);
-    PX_LOG("  bone %3d parent %3d keyId %3d key %3d flags %08X pivot %7.3f %7.3f %7.3f", i, rd<int16_t>(b + m2::BoneParent),
+    PX_LOG_ALWAYS("  bone %3d parent %3d keyId %3d key %3d flags %08X pivot %7.3f %7.3f %7.3f", i, rd<int16_t>(b + m2::BoneParent),
            rd<int32_t>(b + m2::BoneKeyId), keyAt, rd<uint32_t>(b + m2::BoneFlags), pv.x, pv.y, pv.z);
   }
   // Skin weights: which bones actually move vertices, how many and where (all geosets, i.e. every hairstyle).
@@ -419,11 +419,11 @@ int dumpBonesInner(const TypeInfo& t) {
         A.hi = V3{std::max(A.hi.x, pos.x), std::max(A.hi.y, pos.y), std::max(A.hi.z, pos.z)};
       }
     }
-    PX_LOG("  %u vertices; weighted bones:", nv);
+    PX_LOG_ALWAYS("  %u vertices; weighted bones:", nv);
     for (int i = 0; i < t.boneCount; ++i) {
       const Acc& A = acc[i];
       if (!A.n) continue;
-      PX_LOG("  skin %3d verts %5d center %7.3f %7.3f %7.3f  x %6.3f..%6.3f y %6.3f..%6.3f z %6.3f..%6.3f", i, A.n,
+      PX_LOG_ALWAYS("  skin %3d verts %5d center %7.3f %7.3f %7.3f  x %6.3f..%6.3f y %6.3f..%6.3f z %6.3f..%6.3f", i, A.n,
              A.sum.x / A.n, A.sum.y / A.n, A.sum.z / A.n, A.lo.x, A.hi.x, A.lo.y, A.hi.y, A.lo.z, A.hi.z);
     }
   }
@@ -448,10 +448,10 @@ int dump(const std::string& filter) {
     const TypeInfo& t = kv.second;
     if (!f.empty() && t.path.find(f) == std::string::npos) continue;
     ++n;
-    PX_LOG("dump %s (CM2Shared %p): %d bones, bbox height %.3f, half width %.3f", t.path.c_str(), (void*)kv.first,
+    PX_LOG_ALWAYS("dump %s (CM2Shared %p): %d bones, bbox height %.3f, half width %.3f", t.path.c_str(), (void*)kv.first,
            t.boneCount, t.height, t.halfWidth);
     dumpHeader(rd<uintptr_t>(kv.first + m2::SharedHeader));
-    if (dumpBones(t)) PX_LOG("  (fault reading bones)");
+    if (dumpBones(t)) PX_LOG_ALWAYS("  (fault reading bones)");
   }
   unlock();
   return n;
@@ -472,7 +472,7 @@ int listModels(const std::string& filter, std::string* firstOut) {
         std::string d = h.describe(kv.first);
         if (!d.empty()) extra += ", " + d;
       }
-    PX_LOG("model %s: %d bones%s%s%s", t.path.c_str(), t.boneCount, t.foliage ? ", foliage" : "",
+    PX_LOG_ALWAYS("model %s: %d bones%s%s%s", t.path.c_str(), t.boneCount, t.foliage ? ", foliage" : "",
            t.character ? ", character" : "", extra.c_str());
   }
   unlock();
@@ -561,7 +561,7 @@ std::string meshInfo(const std::string& filter) {
   unlock();
   if (path.empty()) return "no model type matches";
   std::string r = path + ": " + buf;
-  PX_LOG("mesh: %s", r.c_str());
+  PX_LOG_ALWAYS("mesh: %s", r.c_str());
   return r;
 }
 
@@ -579,7 +579,7 @@ bool meshRebuild(const std::string& filter) {
   unlock();
   if (!shared) return false;
   pFree(shared, nullptr);
-  PX_LOG("mesh: freed the buffers of %p", (void*)shared);
+  PX_LOG_ALWAYS("mesh: freed the buffers of %p", (void*)shared);
   return true;
 }
 

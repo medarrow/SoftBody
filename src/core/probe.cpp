@@ -1,9 +1,12 @@
+// Dev builds only (build.cmd dev).
 // Research probe (T36 water): Physics.Probe(seconds) records, for that long,
 // - the client call chains of draws that look like liquid surfaces (81-vertex triangle strips without depth write,
 //   alpha blended: one 9x9 grid per map chunk) and of every other draw issued from the liquid code, with the vertex
 //   buffer's usage (dynamic = rewritten on the CPU) and stride;
 // - which client functions lock Gx buffers (0x58A080) per frame, counted by return address.
 // The report goes to Physics.log. The device hook stays installed but idle after the first use.
+
+#ifdef PX_DEV
 
 #include <d3d9.h>
 
@@ -104,10 +107,10 @@ void* __fastcall hkLock(void* buf, void* edx) {
 void report() {
   EnterCriticalSection(&g_cs);
   DWORD ms = GetTickCount() - g_start;
-  PX_LOG("probe: %u ms; draws from liquid code (count, state | client call chain):", (unsigned)ms);
-  for (auto& kv : g_draws) PX_LOG("probe:   %5d  %s", kv.second, kv.first.c_str());
-  PX_LOG("probe: Gx buffer locks by caller (count):");
-  for (auto& kv : g_locks) PX_LOG("probe:   %5d  %06X", kv.second, (unsigned)kv.first);
+  PX_LOG_ALWAYS("probe: %u ms; draws from liquid code (count, state | client call chain):", (unsigned)ms);
+  for (auto& kv : g_draws) PX_LOG_ALWAYS("probe:   %5d  %s", kv.second, kv.first.c_str());
+  PX_LOG_ALWAYS("probe: Gx buffer locks by caller (count):");
+  for (auto& kv : g_locks) PX_LOG_ALWAYS("probe:   %5d  %06X", kv.second, (unsigned)kv.first);
   g_draws.clear();
   g_locks.clear();
   LeaveCriticalSection(&g_cs);
@@ -270,3 +273,5 @@ std::string water(float amp) {
 }
 
 }  // namespace px::probe
+
+#endif  // PX_DEV

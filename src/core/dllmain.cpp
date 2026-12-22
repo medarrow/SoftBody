@@ -30,7 +30,7 @@ bool knownBuild() {
   for (uintptr_t t : targets) {
     uint8_t b = *reinterpret_cast<const uint8_t*>(t);
     if (b != 0x55 && b != 0xE9) {
-      PX_LOG("startup: 0x%08X starts with 0x%02X - not the 1.12.1 (5875) client; physics.dll stays off", (unsigned)t, b);
+      PX_LOG_ALWAYS("startup: 0x%08X starts with 0x%02X - not the 1.12.1 (5875) client; physics.dll stays off", (unsigned)t, b);
       return false;
     }
   }
@@ -40,7 +40,7 @@ bool knownBuild() {
 // SoftBody.dll is the earlier, soft-body-only build of this DLL: with both loaded every bone would jiggle twice.
 bool otherCopyLoaded() {
   if (!GetModuleHandleA("SoftBody.dll")) return false;
-  PX_LOG("startup: SoftBody.dll is loaded too - physics.dll stays off. Remove SoftBody.dll from dlls.txt.");
+  PX_LOG_ALWAYS("startup: SoftBody.dll is loaded too - physics.dll stays off. Remove SoftBody.dll from dlls.txt.");
   return true;
 }
 
@@ -51,7 +51,7 @@ void start() {
   if (!knownBuild() || otherCopyLoaded()) return;
   MH_STATUS st = MH_Initialize();
   if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) {
-    PX_LOG("startup: MinHook failed to start");
+    PX_LOG_ALWAYS("startup: MinHook failed to start");
     return;
   }
   px::sizes::registerModule();  // before the soft body module: it swings the resized bones
@@ -60,9 +60,8 @@ void start() {
   px::models::installHooks();
   px::grass::installHooks();
   px::lua::installHooks();
-  px::detail::installHooks();
   if (MH_EnableHook(MH_ALL_HOOKS) != MH_OK) {
-    PX_LOG("startup: hooks could not be enabled");
+    PX_LOG_ALWAYS("startup: hooks could not be enabled");
     return;
   }
   g_installed = true;

@@ -417,7 +417,7 @@ struct Applied {
   std::vector<uint32_t> props;
   std::vector<uint8_t> subs;
   std::vector<char> isNew;  // per skin vertex
-  uint8_t skin[kSkinSize] = {};
+  uint8_t skin[kSkinSize] = {}, skinWas[kSkinSize] = {};  // written over the client's own profile; its old contents
   std::string sig, info;
   bool active = false;
   size_t bytes = 0;        // our arrays
@@ -452,7 +452,7 @@ void restore(Applied& a) {
   models::lock();
   memcpy(reinterpret_cast<void*>(a.hdr + m2::HdrVertexCount), &a.origCount, 4);
   memcpy(reinterpret_cast<void*>(a.hdr + m2::HdrVertices), &a.origVerts, 4);
-  *reinterpret_cast<uintptr_t*>(a.shared + 0x138) = a.origSkin;
+  memcpy(reinterpret_cast<void*>(a.origSkin), a.skinWas, kSkinSize);
   uintptr_t copy = rd<uintptr_t>(a.shared + 0x158);
   if (validPtr(copy) && !a.orig158.empty()) memcpy(reinterpret_cast<void*>(copy), a.orig158.data(), a.orig158.size());
   a.active = false;
@@ -549,6 +549,7 @@ bool build(const models::TypeRef& t, const cfg::DetailRule& r, Applied& a) {
   a.subs.resize(nS * 0x20);
   memcpy(a.subs.data(), cur.s.data(), nS * 0x20);
   memcpy(a.skin, reinterpret_cast<const void*>(skin), kSkinSize);
+  memcpy(a.skinWas, a.skin, kSkinSize);
   uint32_t nv = (uint32_t)cur.v.size(), nt = (uint32_t)cur.t.size();
   uintptr_t pv = (uintptr_t)a.vlist.data(), pt = (uintptr_t)a.tris.data(), pp = (uintptr_t)a.props.data(),
             ps = (uintptr_t)a.subs.data();
@@ -579,7 +580,10 @@ void apply(Applied& a) {
   uintptr_t pv = (uintptr_t)a.verts.data();
   memcpy(reinterpret_cast<void*>(a.hdr + m2::HdrVertexCount), &total, 4);
   memcpy(reinterpret_cast<void*>(a.hdr + m2::HdrVertices), &pv, 4);
-  *reinterpret_cast<uintptr_t*>(a.shared + 0x138) = (uintptr_t)a.skin;
+  // Overwrite the profile in place; do not point CM2Shared+0x138 at a copy. The client compares that pointer with the
+  // file's first profile (0x70EDCB): when they differ, a cloned model copies the source's model+0x9C, which is null for
+  // models made before the swap, and the game crashes at 0x70EE37 (any UI model frame showing the unit).
+  memcpy(reinterpret_cast<void*>(a.origSkin), a.skin, kSkinSize);
   if (validPtr(copy)) memcpy(reinterpret_cast<void*>(copy), a.subs.data(), a.subs.size());
   a.active = true;
   models::unlock();

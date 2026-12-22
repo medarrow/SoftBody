@@ -86,7 +86,9 @@ Both paths read the same skin profile and header vertex array, so a denser mesh 
   - Make a new header vertex array: the original vertices first, unchanged at the same indices, with the new ones
     appended.
   - Make a new vertexList, triangles, props and submesh table.
-  - Point `hdr+0x44` / `hdr+0x48` and `CM2Shared+0x138` at them.
+  - Point `hdr+0x44` / `hdr+0x48` at them and overwrite the skin profile **in place**. Never repoint
+    `CM2Shared+0x138`: the clone code (0x70EDCB) compares it with the first profile in the file, and when they
+    differ it copies the source model's `+0x9C`, null for older models (crash at 0x70EE37).
   - Keep the original pointers, to restore them later.
   - Anything else reading the header vertices still finds the original vertices where it expects them.
 - **Then call `0x71DFF0`** so the next draw builds the new buffers. Turning subdivision off restores the pointers

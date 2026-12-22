@@ -9,15 +9,24 @@
 #include <string>
 
 #ifndef PHYSICS_VERSION
-#define PHYSICS_VERSION "0.3.0"
+#ifdef PX_DEV  // build.cmd dev: adds the research tools (probe.cpp and friends)
+#define PHYSICS_VERSION "0.4.0-dev"
+#else
+#define PHYSICS_VERSION "0.4.0"
+#endif
 #endif
 
 namespace px {
 
 // ---------------------------------------------------------------- logging (log.cpp)
+// Physics.log is only created when there is something to write: PX_LOG lines need debug.log=1, PX_LOG_ALWAYS is for
+// failures and for reports the user asked for (Physics.Dump, Physics.Models).
 void logInit(const std::string& path);
+void logVerbose(bool on);
 void logf(const char* fmt, ...);
+void logAlways(const char* fmt, ...);
 #define PX_LOG(...) ::px::logf(__VA_ARGS__)
+#define PX_LOG_ALWAYS(...) ::px::logAlways(__VA_ARGS__)
 
 // Folder of WoW.exe, with a trailing backslash.
 const std::string& gameDir();

@@ -105,5 +105,5 @@ textures, fog and order.
   Water tab with stats.
 - **T37 ripples** then run a damped wave equation on a world-aligned grid around the player at the dense spacing,
   with wakes from units moving in water, written into the dense vertices.
-- Decision D11 (sheet): default 4 subdivisions (1.04 yd, 1,089 vertices a chunk) over the 3x3 chunks around you, 8
+- Decision D11: default 4 subdivisions (1.04 yd, 1,089 vertices a chunk) over the 3x3 chunks around you, 8
   as an option.
